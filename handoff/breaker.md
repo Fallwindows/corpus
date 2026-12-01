@@ -42,13 +42,15 @@ Findings this phase: `findings/300`–`findings/306` (+ any added below).
   limit; final layout lopsided 1024/2048/512/512 (FINDING-303). Pre-fix run B1 (`B/20261130T161407Z`) stalled at 1→2 (301)
   and had 17 errors around pod scale-down (300).
 
-### C — petabyte-sized metadata: NOT COMPLETED (diskguard soft cap, FINDING-307)
-- 200k pristine seed: 4.35 KB/asset on disk; checker only I9 ×3 (0.105–0.107) = seeder mix vs checker denominator
-  mismatch (seeder/checker note, not product).
-- Empty-ish baseline on the post-fix image recorded (see A). 20M seed stopped by diskguard at **16.95 M assets /
-  50.9 M tasks (57 GB DB)**: the device wrote 1.86 TB in 59 min (526 MB/s) → 2.503 TB > 2.5 TB soft cap. Pause file
-  `stress/results/DISKGUARD_PAUSED` left in place; caps not raised. The PB-sized latency number, the snapshot and the
-  split-of-a-big-shard attempt were NOT run. The partial seed is in volume `corpusplat_cpx-shard-0-data` (resumable).
+### C — petabyte-sized metadata (≈17.8M assets / 53.4M tasks, ≈89 % of target; run by the user, decisions #40)
+- 20M seed stopped twice for SSD (FINDING-307; resume ran at 133 assets/s and ~441 KB device writes/asset); finished
+  as-is: indexes built + ANALYZE (no VACUUM), DB 70 GB, +153.6 GB device writes.
+- **C hold (50 users, 290 s): 23.6 acks/s, p50 930 / p95 1,800 / p99 2,800 ms vs the 200k-seed baseline 223.6 acks/s,
+  p50 50 / p95 95 / p99 120 ms.** Ramp stopped at its first step (40 users, p99 8.1 s).
+- Label: CONFOUNDED (concurrent CPU load from other jobs + cold 70 GB vs 1 GB shared_buffers); claim query 1.9 ms by EXPLAIN ANALYZE. Machine load avg 32.5 (vs 12.7) from other agents' jobs during the run; claim query itself is
+  1.9 ms at 53M tasks; shard cold (70 GB vs 1 GB shared_buffers). Needs a quiet-machine rerun before it is quoted.
+- Checker over 53.4M tasks: only the known seed I9 mismatch; all other invariants clean.
+- 304/305 live check not run (one shard only). Split of a PB-sized shard not attempted.
 
 ### D — races
 - `CORPUS_RACE_ROUNDS=1200 pytest tests/race` (`stress/results/D/*/pytest.log`, cpx-testpg RAM Postgres, 4 temp shards):
@@ -116,3 +118,5 @@ reordered event delivery, Kafka down 3 min, Redis/identity/shard kills, Toxiprox
   the metrics-consumer rewrite (306) was the largest share: phase averages exp-B 28, exp-E 31, exp-F 36 MB/s vs exp-D 2.8).
 - 20M seed: +1,863.7 GB. **Now 2.512 TB since baseline; diskguard PAUSED at the 2.5 TB soft cap** (hard 2.9 TB, user's
   absolute limit 3 TB). Breaker phase total ≈ 2.22 TB.
+- After the user's approvals (decisions #39/#40): idle gap +772 GB (not attributable), seed resume +68.9 GB,
+  index build +153.6 GB, C runs +25.7 GB → **3.679 TB** at the end of C (device-wide, incl. other programs).

@@ -191,3 +191,28 @@ Conventions: python = `.venv/bin/python`; KUBECONFIG=/tmp/cpx-kubeconfig; PIDs I
   (PK assets/tasks/leases/label_versions/ledger, UNIQUE(project, sha256)) → reads + a full-page image per page after
   each checkpoint. Projection at the measured rate: remaining 2.89 M assets × ~441 KB ≈ 1.27 TB and ~6 h → ≈ 4.7 TB > 4.5 TB hard cap.
 - Per orchestrator instruction (seeder exit 3 → do not resume), NOT resumed. Reported via SendMessage.
+
+## Step 8d — C on the ≈17.8M-asset shard (user ran stress/run_C_user.sh; caps soft 9.5 / hard 9.9 TB per user, decisions #40+)
+- Index build + ANALYZE (no VACUUM, `stress/attacks/seed_finalize.py`): 1,725 s rebuild + 53 s ANALYZE/CHECKPOINT;
+  DB 57 → **70 GB**; **17,812,864 assets / 53,435,892 tasks** (≈ 89 % of the 20M/60M PB target). Ledger phase
+  seed-finalize **+153.6 GB** (device-wide; other programs were writing too).
+- Redeployed main (aea621e) image, 6 pods pinned; C used seed-project-0 (lease set to 6 s) and its own seeded backlog
+  (claims drain priority double_label/review first → acks were 6,151 double_label submits + 564 reviews).
+- C ramp `A/20261201T021431Z`: **STOP in the first step (40 users): p99 8.1 s**; 21 acks, 34 errors.
+- C hold `F/20261201T021504Z` (50 users, 290 s): **23.6 acks/s; p50 930 / p95 1,800 / p99 2,800 ms (max 10.4 s)**; 16 errors (submit 409
+  in the first 5 s); vs baseline hold 223.6 acks/s, p50 50 / p95 95 / p99 120 ms (`stress/results/F/.../compare.json`).
+  Every route ~1 s p50 (claim 780, submit 1,100, decide 980, disputes_list 490 ms).
+- **Heavily confounded**: load average 32.5 mean during the hold (15-min avg 43) vs 12.7 for the baseline — other agents'
+  CPU-bound jobs (`~/corpus/countfence` sim.bench renders, several at 40–75 % CPU each) ran at the same time. The claim
+  query at scale is fast (EXPLAIN ANALYZE 1.9 ms, index-ordered), so the index path is not the cause; the shard is cold
+  (70 GB vs 1 GB shared_buffers) and CPU-starved. A rerun on a quiet machine is needed to attribute the 10× drop.
+- Checker (lag 0, 53.4M tasks): only the 3 known seed I9 flags (0.1059–0.1061; seeder mix vs checker denominator); I1–I8,
+  I10–I12 clean. (A first checker attempt crashed mid-run; the immediate rerun completed.)
+- 304/305 live kill check: NOT run — needs ≥ 2 shards; only shard-0 exists.
+- SSD: 3.501 TB before finalize → 3.655 after → 3.679 TB after C (C runs ≈ +25.7 GB).
+
+## Wind-down (orchestrator: no quiet-machine rerun; time is the priority)
+- C stays labelled: **confounded (concurrent CPU load from other jobs + cold 70 GB vs 1 GB shared_buffers); claim query
+  1.9 ms by EXPLAIN ANALYZE.**
+- Stopped my sweeper, ladder and metrics consumer (svc.sh, recorded PIDs only); breaker_pids.txt now empty.
+  HPA restored to min 1 / max 8. Compose `corpusplat` and k3d `cpx` left up and idle.
