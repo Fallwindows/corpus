@@ -18,7 +18,12 @@ const config: NextConfig = {
   // Inlined into the client bundle: drives the "Demo data" banner.
   env: { NEXT_PUBLIC_DEMO_MODE: DEMO ? "1" : "" },
   async rewrites() {
-    return DEMO ? [] : [{ source: "/api/:path*", destination: `${RAW_API}/:path*` }];
+    return {
+      // The public landing page (public/landing.html, from the Corpus Landing design) is the front page.
+      beforeFiles: [{ source: "/", destination: "/landing.html" }],
+      afterFiles: DEMO ? [] : [{ source: "/api/:path*", destination: `${RAW_API}/:path*` }],
+      fallback: [],
+    };
   },
   async headers() {
     return [

@@ -3,7 +3,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { DEMO_COOKIE, DEMO_MODE, verifySession } from "@/lib/demo/session";
 
-const PUBLIC = [/^\/signin\/?$/, /^\/api\/demo\//, /^\/api\/(healthz|readyz)$/, /^\/sw\.js$/, /^\/manifest\.webmanifest$/, /^\/icon/, /^\/favicon/];
+const PUBLIC = [/^\/$/, /^\/landing\.html$/, /^\/site\//, /^\/signin\/?$/, /^\/api\/demo\//, /^\/api\/(healthz|readyz)$/, /^\/sw\.js$/, /^\/manifest\.webmanifest$/, /^\/icon/, /^\/favicon/];
 
 export async function middleware(req: NextRequest) {
   if (!DEMO_MODE) return NextResponse.next();

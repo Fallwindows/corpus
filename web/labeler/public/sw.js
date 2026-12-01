@@ -4,7 +4,7 @@
  * - /_next/static/* is content-hashed: cache-first
  * - navigations: network-first, falling back to the cached page so the app opens offline
  */
-const VERSION = "corpus-shell-v1";
+const VERSION = "corpus-shell-v2";
 const SHELL = ["/", "/home", "/signin", "/label", "/review", "/manifest.webmanifest", "/icon.svg", "/icon-192.png"];
 
 self.addEventListener("install", (event) => {

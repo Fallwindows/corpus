@@ -243,7 +243,7 @@ test("app shell reopens offline after the first visit (service worker)", async (
   await signIn(page, W.standard);
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   await expect.poll(() => page.evaluate(async () => {
-    const c = await caches.open("corpus-shell-v1");
+    const c = await caches.open("corpus-shell-v2");
     return (await c.keys()).filter((r) => r.url.includes("/_next/static/")).length;
   })).toBeGreaterThan(3);
   await context.setOffline(true);
