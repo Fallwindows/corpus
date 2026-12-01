@@ -1,0 +1,235 @@
+{
+  "note": "Every number rendered in the video. Values are copied verbatim from the listed source; no number is computed. Chart axes carry no tick numbers.",
+  "entries": [
+    {
+      "on_screen": "310–323",
+      "source_file": "reports/stress-test.md",
+      "source": "line 20 (A row)"
+    },
+    {
+      "on_screen": "p99 < 300 ms",
+      "source_file": "reports/stress-test.md",
+      "source": "line 20 (A row)"
+    },
+    {
+      "on_screen": "≈ 9,600",
+      "source_file": "reports/stress-test.md",
+      "source": "line 21 (A → labelers row)"
+    },
+    {
+      "on_screen": "1 shard / 6 API pods / 1 Postgres",
+      "source_file": "reports/stress-test.md",
+      "source": "line 20 (A row)"
+    },
+    {
+      "on_screen": "1,200 rounds × 1,000 workers",
+      "source_file": "reports/stress-test.md",
+      "source": "line 24 (D row)"
+    },
+    {
+      "on_screen": "exactly 1 winner",
+      "source_file": "reports/stress-test.md",
+      "source": "line 24 (D row)"
+    },
+    {
+      "on_screen": "1.2M claims",
+      "source_file": "reports/stress-test.md",
+      "source": "line 24 (D row)"
+    },
+    {
+      "on_screen": "9/9 race tests",
+      "source_file": "reports/stress-test.md",
+      "source": "line 24 (D row)"
+    },
+    {
+      "on_screen": "13 faults",
+      "source_file": "reports/stress-test.md",
+      "source": "line 25 (E row)"
+    },
+    {
+      "on_screen": "104 mover kills",
+      "source_file": "reports/stress-test.md",
+      "source": "line 25 (E row)"
+    },
+    {
+      "on_screen": "240,626 acks",
+      "source_file": "reports/stress-test.md",
+      "source": "line 25 (E row)"
+    },
+    {
+      "on_screen": "0 acknowledged writes lost",
+      "source_file": "reports/stress-test.md",
+      "source": "line 25 (E row)"
+    },
+    {
+      "on_screen": "9.955%",
+      "source_file": "reports/stress-test.md",
+      "source": "line 26 (F row)"
+    },
+    {
+      "on_screen": "(target 10%)",
+      "source_file": "reports/stress-test.md",
+      "source": "line 26 (F row)"
+    },
+    {
+      "on_screen": "100%",
+      "source_file": "reports/stress-test.md",
+      "source": "line 26 (F row)"
+    },
+    {
+      "on_screen": "1,587",
+      "source_file": "reports/stress-test.md",
+      "source": "line 26 (F row)"
+    },
+    {
+      "on_screen": "40.8 files/s per ingest worker",
+      "source_file": "reports/stress-test.md",
+      "source": "line 27 (G row)"
+    },
+    {
+      "on_screen": "~petabyte",
+      "source_file": "reports/stress-test.md",
+      "source": "line 23 (C row)"
+    },
+    {
+      "on_screen": "17.8M assets",
+      "source_file": "reports/stress-test.md",
+      "source": "line 23 (C row / C table)"
+    },
+    {
+      "on_screen": "53.4M tasks",
+      "source_file": "reports/stress-test.md",
+      "source": "line 23 (C row / C table)"
+    },
+    {
+      "on_screen": "1.9 ms",
+      "source_file": "reports/stress-test.md",
+      "source": "line 23 (C row)"
+    },
+    {
+      "on_screen": "≈ 9,600 per shard (measured)",
+      "source_file": "reports/stress-test.md",
+      "source": "line 21 (A → labelers row)"
+    },
+    {
+      "on_screen": "≥ 9,600 (projected)",
+      "source_file": "reports/stress-test.md",
+      "source": "line 57 (projections table)"
+    },
+    {
+      "on_screen": "50k labelers",
+      "source_file": "reports/stress-test.md",
+      "source": "line 58 (projections table)"
+    },
+    {
+      "on_screen": "≈ 6 shards (projected)",
+      "source_file": "reports/stress-test.md",
+      "source": "line 58 (projections table)"
+    },
+    {
+      "on_screen": "10 TB/day of 2 MB images",
+      "source_file": "reports/stress-test.md",
+      "source": "line 59 (projections table)"
+    },
+    {
+      "on_screen": "≈ 2 workers, run 3 (projected)",
+      "source_file": "reports/stress-test.md",
+      "source": "line 59 (projections table)"
+    },
+    {
+      "on_screen": "5M files/day ≈ 58 files/s",
+      "source_file": "reports/stress-test.md",
+      "source": "line 59 (projections table)"
+    },
+    {
+      "on_screen": "40.8 files/s per worker (measured)",
+      "source_file": "reports/stress-test.md",
+      "source": "line 27 (G row)"
+    },
+    {
+      "on_screen": "1 PB",
+      "source_file": "reports/stress-test.md",
+      "source": "line 60 (projections table)"
+    },
+    {
+      "on_screen": "9,600 each; 8 Docker cores",
+      "source_file": "reports/stress-test.md",
+      "source": "line 57 (projections table assumptions)"
+    },
+    {
+      "on_screen": "Closing summary figures",
+      "source_file": "reports/stress-test.md",
+      "source": "same sources as scenes A, D, E, B, F, G, C above"
+    },
+    {
+      "on_screen": "3,584 bucket moves",
+      "source_file": "stress/results/summary/headline.json",
+      "source": "B_final.bucket_moves.value"
+    },
+    {
+      "on_screen": "0 errors (B)",
+      "source_file": "stress/results/summary/headline.json",
+      "source": "B_final.total_errors.value"
+    },
+    {
+      "on_screen": "M1 Max laptop",
+      "source_file": "reports/stress-test.md",
+      "source": "line 3 (header)"
+    },
+    {
+      "on_screen": "elapsed t_s readout",
+      "source_file": "stress/results/summary/b_timeseries.csv",
+      "source": "column t_s (0..1566)"
+    },
+    {
+      "on_screen": "users readout (0 to 60)",
+      "source_file": "stress/results/summary/b_timeseries.csv",
+      "source": "column users"
+    },
+    {
+      "on_screen": "acks / s readout (max 264)",
+      "source_file": "stress/results/summary/b_timeseries.csv",
+      "source": "column acks_per_s"
+    },
+    {
+      "on_screen": "API pods readout (1 to 8, then 2)",
+      "source_file": "stress/results/summary/b_timeseries.csv",
+      "source": "column api_pods"
+    },
+    {
+      "on_screen": "shards readout (1 to 4)",
+      "source_file": "stress/results/summary/b_timeseries.csv",
+      "source": "column shards (blank cells forward-filled)"
+    },
+    {
+      "on_screen": "errors readout (always 0)",
+      "source_file": "stress/results/summary/b_timeseries.csv",
+      "source": "column errors_per_s, cumulative sum = 0"
+    },
+    {
+      "on_screen": "shard split 1 → 2 at t=171 s",
+      "source_file": "stress/results/summary/b_timeseries.csv",
+      "source": "first row where column shards becomes 2"
+    },
+    {
+      "on_screen": "shard split 2 → 3 at t=372 s",
+      "source_file": "stress/results/summary/b_timeseries.csv",
+      "source": "first row where column shards becomes 3"
+    },
+    {
+      "on_screen": "shard split 3 → 4 at t=540 s",
+      "source_file": "stress/results/summary/b_timeseries.csv",
+      "source": "first row where column shards becomes 4"
+    },
+    {
+      "on_screen": "3,584 bucket moves",
+      "source_file": "stress/results/summary/headline.json",
+      "source": "B_final.bucket_moves.value"
+    },
+    {
+      "on_screen": "0 errors",
+      "source_file": "stress/results/summary/headline.json",
+      "source": "B_final.total_errors.value"
+    }
+  ]
+}
