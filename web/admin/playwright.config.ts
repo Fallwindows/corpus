@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import { createHash } from "crypto";
 
 // Two modes:
 //  - default: Python fake API (in-memory) on 16814 + Next production build (built WITH CORPUS_API_URL set) on 16812.
@@ -6,11 +7,28 @@ import { defineConfig } from "@playwright/test";
 // Everything is bound to 127.0.0.1.
 const demo = process.env.E2E_DEMO === "1";
 
+/** Demo-mode e2e: pre-sign the demo session cookie (same scheme as lib/demo/session.ts) so tests start signed in. */
+function demoStorageState(user: string | undefined, baseURL: string) {
+  if (!user) return undefined;
+  const secret = process.env.DEMO_SESSION_SECRET || "corpus-demo-not-a-secret";
+  const sig = createHash("sha256").update(`${secret}:${user}`).digest("base64url");
+  const host = new URL(baseURL).hostname;
+  return {
+    cookies: [{ name: "corpus_demo_session", value: `${user}.${sig}`, domain: host, path: "/", expires: -1, httpOnly: true, secure: false, sameSite: "Lax" as const }],
+    origins: [],
+  };
+}
+
+
 export default defineConfig({
   testDir: "e2e",
   timeout: 30_000,
   workers: 1,
-  use: { baseURL: demo ? "http://127.0.0.1:16822" : "http://127.0.0.1:16812", channel: "chrome" },
+  use: {
+    baseURL: demo ? "http://127.0.0.1:16822" : "http://127.0.0.1:16812",
+    channel: "chrome",
+    storageState: demo ? demoStorageState("admin", "http://127.0.0.1:16822") : undefined,
+  },
   webServer: demo
     ? [
         {

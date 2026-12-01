@@ -17,6 +17,7 @@ const DEV_WORKERS: [string, string][] = [
   ["77777777-7777-4777-8777-777777777777", "trial_failed"],
 ];
 const SHOW_DEV_WORKERS = process.env.NEXT_PUBLIC_SHOW_DEV_WORKERS !== "0";
+const DEMO = process.env.NEXT_PUBLIC_DEMO_MODE === "1";
 
 export default function SignIn() {
   const { t, signIn, workerId, projectId } = useApp();
@@ -26,6 +27,24 @@ export default function SignIn() {
   const [touched, setTouched] = useState(false);
   const valid = UUID_RE.test(id.trim());
   const projectValid = UUID_RE.test(project.trim());
+  const [user, setUser] = useState("");
+  const [pass, setPass] = useState("");
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const demoLogin = async () => {
+    setBusy(true); setLoginError(null);
+    try {
+      const r = await fetch("/api/demo/login", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: user, password: pass }),
+      });
+      if (r.status === 401) { setLoginError(t("badCredentials")); return; }
+      if (!r.ok) { setLoginError(t("signInFailed")); return; }
+      const j = (await r.json()) as { worker_id: string };
+      go(j.worker_id);
+    } catch { setLoginError(t("signInFailed")); } finally { setBusy(false); }
+  };
 
   const go = (w: string) => {
     signIn(w.trim().toLowerCase(), project.trim().toLowerCase());
@@ -34,6 +53,24 @@ export default function SignIn() {
 
   return (
     <div className="stack" style={{ maxWidth: 560, margin: "0 auto" }}>
+      {DEMO && (
+        <form className="card stack" data-testid="demo-login" onSubmit={(e) => { e.preventDefault(); void demoLogin(); }}>
+          <h1>{t("demoSignInTitle")}</h1>
+          <p className="muted small">{t("demoSignInNote")}</p>
+          <label className="field">
+            {t("username")}
+            <input id="demo-username" name="username" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false}
+              value={user} onChange={(e) => setUser(e.target.value)} data-testid="demo-username" />
+          </label>
+          <label className="field">
+            {t("password")}
+            <input id="demo-password" name="password" type="password" autoComplete="current-password"
+              value={pass} onChange={(e) => setPass(e.target.value)} data-testid="demo-password" />
+          </label>
+          {loginError && <p className="error small" role="alert">{loginError}</p>}
+          <button type="submit" className="btn btn-big" disabled={busy} data-testid="demo-signin">{t("signIn")}</button>
+        </form>
+      )}
       <div className="banner banner-warn" role="note">
         <strong>{t("devOnly")}</strong> — {t("devSignInNote")}
       </div>
@@ -65,7 +102,7 @@ export default function SignIn() {
 
       {SHOW_DEV_WORKERS && (
         <section className="card stack" aria-labelledby="seeded">
-          <h2 id="seeded" style={{ fontSize: "1rem" }}>{t("seededWorkers")}</h2>
+          <h2 id="seeded" style={{ fontSize: "1rem" }}>{t(DEMO ? "otherTestWorkers" : "seededWorkers")}</h2>
           <div className="row">
             {DEV_WORKERS.map(([w, st]) => (
               <button key={w} type="button" className="btn btn-ghost" onClick={() => go(w)} data-testid={`dev-${st}`}>

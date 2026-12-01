@@ -4,6 +4,14 @@ const en = {
   appName: "Corpus",
   tagline: "Label photos and video. Get paid for approved work.",
   loading: "Loading…",
+  // demo sign-in (Vercel preview only)
+  demoSignInTitle: "Sign in to the demo",
+  demoSignInNote: "Demo account: username test, password test. Demo data only; nothing here is real.",
+  username: "Username",
+  password: "Password",
+  badCredentials: "Wrong username or password.",
+  signInFailed: "Could not sign in. Check your connection and try again.",
+  otherTestWorkers: "Other test workers (sign in above first)",
   // sign-in
   devOnly: "DEV ONLY",
   devSignInTitle: "Development sign-in",
@@ -119,6 +127,13 @@ const es: Messages = {
   appName: "Corpus",
   tagline: "Etiquete fotos y videos. Reciba pago por el trabajo aprobado.",
   loading: "Cargando…",
+  demoSignInTitle: "Entrar a la demostración",
+  demoSignInNote: "Cuenta de prueba: usuario test, contraseña test. Solo datos de demostración; nada aquí es real.",
+  username: "Usuario",
+  password: "Contraseña",
+  badCredentials: "Usuario o contraseña incorrectos.",
+  signInFailed: "No se pudo entrar. Revise su conexión e intente de nuevo.",
+  otherTestWorkers: "Otros trabajadores de prueba (entre arriba primero)",
   devOnly: "SOLO DESARROLLO",
   devSignInTitle: "Acceso de desarrollo",
   devSignInNote:

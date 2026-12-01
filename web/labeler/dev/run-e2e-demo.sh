@@ -20,5 +20,5 @@ for i in $(seq 1 60); do
   sleep 0.5
 done
 
-export LABELER_URL="http://127.0.0.1:$PORT" FAKE_API_URL="http://127.0.0.1:$PORT/api"
+export LABELER_URL="http://127.0.0.1:$PORT" FAKE_API_URL="http://127.0.0.1:$PORT/api" DEMO_E2E_USER=test
 nice -n 5 ./node_modules/.bin/playwright test "$@"

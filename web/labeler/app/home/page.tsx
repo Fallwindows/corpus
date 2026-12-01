@@ -88,7 +88,7 @@ export default function Home() {
       <div className={`card ${s.who}`}>
         <span className="small muted">{t("workerId")}</span>
         <span className="mono">{workerId}</span>
-        <button type="button" className="btn btn-ghost" onClick={() => { signOut(); router.replace("/signin"); }}>{t("signOut")}</button>
+        <button type="button" className="btn btn-ghost" onClick={() => { signOut(); if (process.env.NEXT_PUBLIC_DEMO_MODE === "1") void fetch("/api/demo/logout", { method: "POST" }); router.replace("/signin"); }}>{t("signOut")}</button>
       </div>
     </div>
   );

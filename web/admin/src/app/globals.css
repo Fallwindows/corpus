@@ -160,3 +160,12 @@ a.tile:hover { border-color: var(--accent); background: #fff; }
   background: #fff4cc; color: #5c4300; border-bottom: 1px solid #e6cf7a;
   text-align: center; font-size: .8rem; padding: .25rem 1rem;
 }
+
+/* demo sign-in (Vercel preview only) */
+.demo-signin { display: flex; flex-direction: column; gap: 8px; max-width: 360px; margin: 48px auto; }
+.demo-signin h1 { margin: 0 0 4px; font-size: 1.4rem; }
+.demo-signin-note { margin: 0 0 8px; opacity: 0.8; }
+.demo-signin input { padding: 8px 10px; font: inherit; border: 1px solid currentColor; border-radius: 6px; background: transparent; color: inherit; }
+.demo-signin button { margin-top: 8px; padding: 10px; font: inherit; font-weight: 600; border-radius: 6px; cursor: pointer; }
+.demo-signin-error { color: #c0392b; margin: 0; }
+.demo-banner a { color: inherit; margin-left: 12px; }
