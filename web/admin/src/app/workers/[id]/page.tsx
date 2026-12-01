@@ -30,7 +30,7 @@ export default function WorkerDetail() {
 
   return (
     <>
-      <p>
+      <p className="back">
         <Link href="/workers">← {t("nav.workers")}</Link>
       </p>
       <PageHead title={t("wd.title")}>

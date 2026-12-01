@@ -52,7 +52,7 @@ export default function DisputeDetail() {
 
   return (
     <>
-      <p>
+      <p className="back">
         <Link href="/disputes">← {t("detail.backToQueue")}</Link>
       </p>
       <PageHead title={t("detail.title")}>

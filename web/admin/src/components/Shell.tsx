@@ -15,6 +15,7 @@ const NAV: { href: string; key: Key }[] = [
 export function Shell({ children }: { children: ReactNode }) {
   const { t, lang, setLang } = useI18n();
   const path = usePathname();
+  const signin = path === "/signin";
   const [adminId, setId] = useState(DEFAULT_ADMIN_ID);
   useEffect(() => setId(getAdminId()), []);
 
@@ -24,7 +25,12 @@ export function Shell({ children }: { children: ReactNode }) {
         Skip to content
       </a>
       <header className="topbar">
-        <div className="brand">{t("appName")}</div>
+        <Link href="/" className="brand" aria-label={t("appName")}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/corpus.svg" alt="" width={125} height={28} />
+          <span className="brand-tag">Admin</span>
+        </Link>
+        {!signin && (<>
         <nav aria-label={t("nav.main")}>
           <ul>
             {NAV.map((n) => {
@@ -62,6 +68,7 @@ export function Shell({ children }: { children: ReactNode }) {
             ))}
           </div>
         </div>
+        </>)}
       </header>
       <main id="main">{children}</main>
     </>

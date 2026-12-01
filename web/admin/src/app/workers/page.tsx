@@ -96,7 +96,7 @@ export default function WorkersPage() {
           aria-describedby={bad ? "wid-err" : undefined}
           onChange={(e) => setIdInput(e.target.value)}
         />
-        <button type="submit" className="btn">
+        <button type="submit" className="btn primary">
           {t("common.add")}
         </button>
         {bad && (

@@ -40,6 +40,7 @@ export default function RoutingPage() {
           <section className="card" aria-labelledby="h-shards">
             <h2 id="h-shards">{t("routing.perShard")}</h2>
             <p className="muted small">{t("routing.skew", { p: maxPct })}</p>
+            <div className="table-wrap" role="region" aria-label={t("routing.perShard")} tabIndex={0}>
             <table className="data bars">
               <caption className="sr-only">{t("routing.perShard")}</caption>
               <thead>
@@ -68,6 +69,7 @@ export default function RoutingPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </section>
 
           <section className="card" aria-labelledby="h-mig">
