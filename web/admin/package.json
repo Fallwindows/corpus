@@ -1,0 +1,31 @@
+{
+  "name": "corpus-admin",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p 16812",
+    "build": "nice -n 5 next build",
+    "start": "next start -H 127.0.0.1 -p 16812",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src e2e scripts",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "screenshots": "node scripts/screenshots.mjs"
+  },
+  "dependencies": {
+    "next": "15.5.29",
+    "react": "19.1.1",
+    "react-dom": "19.1.1"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "^3.0.0",
+    "@playwright/test": "^1.56.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "eslint": "^9.0.0",
+    "eslint-config-next": "15.5.29",
+    "typescript": "^5.6.0",
+    "vitest": "^3.0.0"
+  }
+}

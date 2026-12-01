@@ -1,0 +1,54 @@
+.editor { display: flex; flex-direction: column; gap: 10px; }
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+  z-index: 2;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hint { margin: 0; font-size: 0.85rem; color: var(--muted); text-align: center; }
+
+.classes { border: 0; padding: 0; margin: 0; min-width: 0; }
+.legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  min-height: 44px; padding: 0 14px;
+  border: 2px solid var(--line); border-radius: 999px;
+  background: var(--surface); color: var(--text);
+  font: inherit; font-weight: 600; cursor: pointer;
+}
+.chip:hover { border-color: var(--accent); }
+.chipOn { border-color: var(--accent); background: var(--accent-soft); }
+.swatch { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgba(0,0,0,.35); flex: none; }
+.kbd {
+  display: none; font: 600 0.72rem ui-monospace, monospace; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 4px; padding: 0 4px;
+}
+@media (hover: hover) and (pointer: fine) { .kbd { display: inline; } }
+
+.listHead { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.h3 { margin: 4px 0; font-size: 1rem; }
+.tools { display: flex; gap: 8px; }
+
+.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.item { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.itemOn { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.itemMain {
+  flex: 1; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px;
+  background: none; border: 0; font: inherit; color: var(--text); text-align: left; cursor: pointer;
+}
+span.itemMain { cursor: default; }
+.itemDel {
+  min-width: 48px; border: 0; border-left: 1px solid var(--line); background: none;
+  color: var(--danger); font-size: 1.1rem; cursor: pointer;
+}
+.itemDel:hover { background: var(--danger-soft); }
+
+.shortcuts { display: none; margin: 0; }
+@media (hover: hover) and (pointer: fine) { .shortcuts { display: block; } }

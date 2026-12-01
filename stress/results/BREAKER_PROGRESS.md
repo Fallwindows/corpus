@@ -180,3 +180,14 @@ Conventions: python = `.venv/bin/python`; KUBECONFIG=/tmp/cpx-kubeconfig; PIDs I
   while no breaker process ran (svc.sh status empty; no seed, no load) and no diskguard was recording. Not attributable
   from here (other agents' work, fixer worktrees/tests, compose unpause + k3d restart, the orchestrator's pytest on testpg
   started 16:52). I ran NOTHING further and touched no other process.
+
+## Step 8c — user-run seed resume (stress/resume_20M_seed.sh, PIDs 73917/73920 not mine; caps soft 4.3 / hard 4.5 TB, decisions #40)
+- Stopped itself on the **WAL tripwire** after 594 s: +156,224 assets / 468,672 tasks only (8 of 120 batches),
+  **133 assets/s** (vs ~5,200/s before the pause), **WAL 71.9 KB/asset** (guard 10.7 KB; before the pause ~8 KB),
+  ledger phase seed-20M-resume **+68.9 GB = ~441 KB device writes per asset**. Device tripwire did not fire (still in its
+  20k-asset warm-up window when the WAL guard tripped... then interrupted). Total now **3.462 TB**, free 257 GB.
+  Seed now at ~17.11 M assets / ~51.3 M tasks; secondary indexes still dropped.
+- Likely cause: the restart lost the warm buffer cache; every batch now touches cold random pages of the uuid btrees
+  (PK assets/tasks/leases/label_versions/ledger, UNIQUE(project, sha256)) → reads + a full-page image per page after
+  each checkpoint. Projection at the measured rate: remaining 2.89 M assets × ~441 KB ≈ 1.27 TB and ~6 h → ≈ 4.7 TB > 4.5 TB hard cap.
+- Per orchestrator instruction (seeder exit 3 → do not resume), NOT resumed. Reported via SendMessage.
