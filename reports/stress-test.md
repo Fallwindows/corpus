@@ -62,7 +62,7 @@ The shard reached **17.8M assets, ≈ 89% of the 20M-asset target**. The last 2.
 ## Bugs found by the breaker and their status
 
 23 findings in total, in `findings/`.
-- **Found while building (001–253):** fixed and covered by tests.
+- **Found while building (001–253):** fixed and covered by tests, except 102 (worker status changes not published), which is fixed only in the standalone ladder process; the ladder inside the API still has no publisher, so its test stays a known failure (xfail).
 - **Found by the live stress runs (300–307):**
 
 | # | Finding | Severity | Status |
