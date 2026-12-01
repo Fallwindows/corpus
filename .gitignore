@@ -8,3 +8,4 @@ reports/video/frames/
 *.egg-info/
 .worktrees/
 .claude/
+.vercel
