@@ -1,0 +1,769 @@
+{
+  "A_first_run": {
+    "description": "A first run (pre-fix image): 1 shard, 6 API pods pinned, DB pool default 10, lease 6 s. Ramp run = A/20261130T154512Z (narrative calls it A2); hold = F/20261130T155620Z.",
+    "ramp_run_dir": "stress/results/A/20261130T154512Z",
+    "why_first_run": {
+      "value": "Ramp A/20261130T154512Z is the first clean ramp; A/20261130T154309Z (run A1) was discarded for 502s",
+      "source": "handoff/breaker.md line 20 ('Runs: ramp `stress/results/A/20261130T154512Z`')"
+    },
+    "ramp_40u_acks_per_s": {
+      "value": 200,
+      "source": "stress/results/BREAKER_PROGRESS.md line 26 ('40u≈200 acks/s p99≈100ms')",
+      "note": "narrative approximation ('≈')"
+    },
+    "ramp_40u_p99_ms": {
+      "value": 100,
+      "source": "stress/results/BREAKER_PROGRESS.md line 26 ('40u≈200 acks/s p99≈100ms')"
+    },
+    "ramp_60u_acks_per_s": {
+      "value": 240,
+      "source": "stress/results/BREAKER_PROGRESS.md line 26 ('60u≈240 acks/s')",
+      "note": "narrative approximation"
+    },
+    "ramp_stop": {
+      "value": "1796053603.674,STOP,80,p99 450ms > 300ms at stage step3:80u",
+      "source": "stress/results/A/20261130T154512Z/summary.json key stop_note; stress/results/BREAKER_PROGRESS.md line 26 ('STOP p99 450ms at 80u')"
+    },
+    "ramp_total_acks": {
+      "value": 20096,
+      "source": "stress/results/A/20261130T154512Z/summary.json key acks_total"
+    },
+    "ramp_total_errors": {
+      "value": 0,
+      "source": "stress/results/A/20261130T154512Z/summary.json key total_errors"
+    },
+    "ramp_max_p99_ms": {
+      "value": 799.71,
+      "source": "stress/results/A/20261130T154512Z/summary.json key max_p99_ms"
+    },
+    "hold_run_dir": "stress/results/F/20261130T155620Z",
+    "hold_users": {
+      "value": 50,
+      "source": "stress/results/BREAKER_PROGRESS.md line 33 ('constant 50u, 297 s')"
+    },
+    "hold_acks_per_s_mean": {
+      "value": 214,
+      "source": "stress/results/BREAKER_PROGRESS.md line 33 ('**214 acks/s mean**')",
+      "note": "summary.json has no acks/s mean field"
+    },
+    "hold_acks_per_s_median": {
+      "value": 219,
+      "source": "stress/results/BREAKER_PROGRESS.md line 34 ('median 219')"
+    },
+    "hold_request_p99_ms": {
+      "value": 150,
+      "source": "stress/results/BREAKER_PROGRESS.md line 34 ('request p99 (whole hold) 150 ms')"
+    },
+    "hold_request_p50_ms": {
+      "value": 55,
+      "source": "stress/results/BREAKER_PROGRESS.md line 34 ('p50 55 ms')"
+    },
+    "hold_per_second_p99_median_ms": {
+      "value": 131,
+      "source": "stress/results/BREAKER_PROGRESS.md line 34 ('per-second p99 median 131 ms')"
+    },
+    "hold_seconds_p99_over_300ms": {
+      "value": "10 of 297",
+      "source": "stress/results/BREAKER_PROGRESS.md line 34 ('10/297 s > 300 ms')"
+    },
+    "hold_total_acks": {
+      "value": 64056,
+      "source": "stress/results/F/20261130T155620Z/summary.json key acks_total"
+    },
+    "hold_total_errors": {
+      "value": 1,
+      "source": "stress/results/F/20261130T155620Z/summary.json key total_errors",
+      "note": "1 error = 502 keep-alive race, stress/results/BREAKER_PROGRESS.md line 35 ('1 error = 502 keep-alive race')"
+    },
+    "hold_summary_seconds": {
+      "value": 307,
+      "source": "stress/results/F/20261130T155620Z/summary.json key seconds",
+      "note": "summary says 307; narrative says 297 s hold"
+    },
+    "hold_double_label_rate": {
+      "value": 0.1002441562600064,
+      "source": "stress/results/F/20261130T155620Z/summary.json key double_label.rate",
+      "note": "stress/results/BREAKER_PROGRESS.md line 36 ('Double-label rate in run 0.1002')"
+    },
+    "hold_double_label_label_submits": {
+      "value": 49968,
+      "source": "stress/results/F/20261130T155620Z/summary.json key double_label.label_submits"
+    },
+    "headline_shard_capacity": {
+      "value": "1 shard >= 214 acked actions/s at p99 150 ms, 0 lost/dup",
+      "source": "stress/results/BREAKER_PROGRESS.md line 38 ('HEADLINE A: 1 shard ≥ 214')"
+    },
+    "headline_labelers_per_shard": {
+      "value": 6400,
+      "source": "stress/results/BREAKER_PROGRESS.md line 38 ('≈ 6,400 labelers/shard')",
+      "derivation": "214 acks/s x 30 s per labeler action = 6,420; source rounds to ≈6,400"
+    },
+    "host_api_diagnostic_acks_per_s": {
+      "value": 350,
+      "source": "stress/results/BREAKER_PROGRESS.md line 39 ('Host-API diagnostic ≈ 350 acks/s')",
+      "note": "diagnostic; no run dir in the summary set"
+    },
+    "checker": {
+      "value": "0 violations over 191,924 epoch-A acks, quiescent",
+      "source": "stress/results/BREAKER_PROGRESS.md line 37 ('Checker over ALL epoch-A acks')",
+      "note": "no check.json for this run; epoch-A/check/ holds acks files only"
+    },
+    "superseded_run_A1": {
+      "run_dir": "stress/results/A/20261130T154309Z",
+      "stop_note": {
+        "value": "1796053414.119,STOP,40,22 unexpected errors in stage at stage step1:40u",
+        "source": "stress/results/A/20261130T154309Z/summary.json key stop_note; stress/results/BREAKER_PROGRESS.md line 24 ('Run A1 `A/20261130T154309Z`')"
+      },
+      "total_errors": {
+        "value": 22,
+        "source": "stress/results/A/20261130T154309Z/summary.json key total_errors",
+        "note": "HPA scale-down 8->6 returned 502 (FINDING-300); discarded, pods pinned"
+      }
+    }
+  },
+  "A_rerun_post_fix": {
+    "description": "A re-baseline on the post-fix API image (keep-alive 120 s, graceful drain); same 6 pods; shard held a 200k-asset seed + 300k backlog.",
+    "ramp_run_dir": "stress/results/A/20261130T192749Z",
+    "ramp_acks_per_s_by_users": {
+      "40u": {
+        "value": 194,
+        "source": "stress/results/BREAKER_PROGRESS.md line 154 ('acks/s by step 40u 194')"
+      },
+      "60u": {
+        "value": 246,
+        "source": "stress/results/BREAKER_PROGRESS.md line 154 ('acks/s by step 40u 194')"
+      },
+      "80u": {
+        "value": 289,
+        "source": "stress/results/BREAKER_PROGRESS.md line 154 ('acks/s by step 40u 194')"
+      },
+      "100u": {
+        "value": 310,
+        "source": "stress/results/BREAKER_PROGRESS.md line 154 ('acks/s by step 40u 194')"
+      },
+      "120u": {
+        "value": 323,
+        "source": "stress/results/BREAKER_PROGRESS.md line 154 ('acks/s by step 40u 194')"
+      },
+      "140u_stop": {
+        "value": 330,
+        "source": "stress/results/BREAKER_PROGRESS.md line 155 ('330 acks/s')"
+      }
+    },
+    "ramp_stop": {
+      "value": "1796067044.030,STOP,140,p99 310ms > 300ms at stage step6:140u",
+      "source": "stress/results/A/20261130T192749Z/summary.json key stop_note"
+    },
+    "ramp_total_acks": {
+      "value": 47475,
+      "source": "stress/results/A/20261130T192749Z/summary.json key acks_total"
+    },
+    "ramp_total_errors": {
+      "value": 0,
+      "source": "stress/results/A/20261130T192749Z/summary.json key total_errors"
+    },
+    "ramp_max_p99_ms": {
+      "value": 384.68,
+      "source": "stress/results/A/20261130T192749Z/summary.json key max_p99_ms"
+    },
+    "ramp_p99_below_300ms_at_100u_120u": {
+      "value": "310-323 acks/s at p99 < 300 ms",
+      "source": "stress/results/BREAKER_PROGRESS.md line 157 ('≈ 310–323 acks/s at 100–120 users')"
+    },
+    "hold_run_dir": "stress/results/F/20261130T193049Z",
+    "hold_users": {
+      "value": 50,
+      "source": "stress/results/BREAKER_PROGRESS.md line 155 ('50u × 296 s')"
+    },
+    "hold_acks_per_s_mean": {
+      "value": 223.6,
+      "source": "stress/results/BREAKER_PROGRESS.md line 155 ('223.6 acks/s')"
+    },
+    "hold_request_p99_ms": {
+      "value": 120,
+      "source": "stress/results/BREAKER_PROGRESS.md line 155 ('p99 120 ms')",
+      "note": "summary.json max_p99_ms is 185.04 (largest per-second value)"
+    },
+    "hold_total_errors": {
+      "value": 0,
+      "source": "stress/results/F/20261130T193049Z/summary.json key total_errors",
+      "note": "stress/results/BREAKER_PROGRESS.md line 156 ('0 errors**, load avg 12.7')"
+    },
+    "hold_total_acks": {
+      "value": 66887,
+      "source": "stress/results/F/20261130T193049Z/summary.json key acks_total"
+    },
+    "hold_max_per_second_p99_ms": {
+      "value": 185.04,
+      "source": "stress/results/F/20261130T193049Z/summary.json key max_p99_ms"
+    },
+    "hold_double_label_rate": {
+      "value": 0.0994921514312096,
+      "source": "stress/results/F/20261130T193049Z/summary.json key double_label.rate"
+    },
+    "hold_load_avg": {
+      "value": 12.7,
+      "source": "stress/results/BREAKER_PROGRESS.md line 156 ('load avg 12.7')"
+    },
+    "updated_headline_acks_per_s": {
+      "value": 320,
+      "source": "stress/results/BREAKER_PROGRESS.md line 157 ('Updated A headline on the fixed image')",
+      "note": "also handoff/breaker.md line 31 ('Updated headline: ≈ 320 acks/s')"
+    },
+    "updated_headline_labelers": {
+      "value": "9,300-9,700",
+      "source": "stress/results/BREAKER_PROGRESS.md line 157 ('≈ 9,300–9,700 labelers/shard')",
+      "derivation": "310 x 30 = 9,300; 323 x 30 = 9,690 (≈9,700)"
+    },
+    "checker": {
+      "value": "0 violations for the stress project; only 3 seed I9 flags on seeded projects",
+      "source": "stress/results/BREAKER_PROGRESS.md line 156 ('stress project clean')",
+      "note": "output: stress/results/epoch-C/check-base/check.json"
+    }
+  },
+  "B_final": {
+    "run_dir": "stress/results/B/20261130T170252Z",
+    "description": "Final B run: fresh reset, 1 shard, 1 API pod, HPA 1..8, rebalancer on; 6->60 users, 900 s peak, 300 s drop.",
+    "run_seconds": {
+      "value": 1567,
+      "source": "stress/results/B/20261130T170252Z/b_summary.json key seconds",
+      "note": "narrative stress/results/BREAKER_PROGRESS.md line 79 ('0 errors in 1,556 s')"
+    },
+    "total_errors": {
+      "value": 0,
+      "source": "stress/results/B/20261130T170252Z/b_summary.json key total_errors"
+    },
+    "errors_during_migrations": {
+      "value": 0,
+      "source": "stress/results/B/20261130T170252Z/b_summary.json key errors_during_migrations"
+    },
+    "seconds_with_migrations": {
+      "value": 296,
+      "source": "stress/results/B/20261130T170252Z/b_summary.json key seconds_with_migrations"
+    },
+    "errors_within_5s_of_pod_change": {
+      "value": 0,
+      "source": "stress/results/B/20261130T170252Z/b_summary.json key errors_within_5s_of_pod_count_change"
+    },
+    "api_pods_min_max": {
+      "value": [
+        1,
+        8
+      ],
+      "source": "stress/results/B/20261130T170252Z/b_summary.json key api_pods_min_max"
+    },
+    "api_pod_changes_[t_s,pods]": {
+      "value": [
+        [
+          36,
+          2
+        ],
+        [
+          97,
+          3
+        ],
+        [
+          152,
+          5
+        ],
+        [
+          183,
+          6
+        ],
+        [
+          213,
+          8
+        ],
+        [
+          1311,
+          5
+        ],
+        [
+          1327,
+          3
+        ],
+        [
+          1342,
+          2
+        ],
+        [
+          1448,
+          3
+        ],
+        [
+          1488,
+          2
+        ]
+      ],
+      "source": "stress/results/B/20261130T170252Z/b_summary.json key api_pods_changes",
+      "note": "stress/results/BREAKER_PROGRESS.md line 80 ('Pods 1→2→3→5→6→8')"
+    },
+    "shard_changes_[t_s,shards]": {
+      "value": [
+        [
+          171,
+          2
+        ],
+        [
+          372,
+          3
+        ],
+        [
+          540,
+          4
+        ]
+      ],
+      "source": "stress/results/B/20261130T170252Z/b_summary.json key shards_changes"
+    },
+    "peak_acks_per_s": {
+      "value": 264.0,
+      "source": "stress/results/B/20261130T170252Z/b_summary.json key peak_acks_s"
+    },
+    "acks_per_s_by_stage": {
+      "value": {
+        "END": 2.8,
+        "base": 34.5,
+        "drop": 36.0,
+        "peak": 196.6,
+        "ramp1:10u": 60.2,
+        "ramp2:15u": 94.3,
+        "ramp3:24u": 105.8,
+        "ramp4:38u": 127.6,
+        "ramp5:60u": 228.8
+      },
+      "source": "stress/results/B/20261130T170252Z/b_summary.json key acks_s_by_stage"
+    },
+    "p99_ms_by_stage": {
+      "value": {
+        "END": 76.9,
+        "base": 27.6,
+        "drop": 40.8,
+        "peak": 176.2,
+        "ramp1:10u": 30.4,
+        "ramp2:15u": 37.9,
+        "ramp3:24u": 119.3,
+        "ramp4:38u": 287.1,
+        "ramp5:60u": 141.5
+      },
+      "source": "stress/results/B/20261130T170252Z/b_summary.json key p99_by_stage"
+    },
+    "bucket_moves": {
+      "value": 3584,
+      "source": "stress/results/B/20261130T170252Z/b_summary.json key bucket_moves"
+    },
+    "fence_ms_p50_p95_p99_max": {
+      "value": [
+        184.0,
+        315.0,
+        465.6800000000003,
+        1739.0
+      ],
+      "source": "stress/results/B/20261130T170252Z/b_summary.json key fence_ms_p50_p95_p99_max",
+      "note": "stress/results/BREAKER_PROGRESS.md line 81 ('fence p50 184 / p95 315 / p99 466')"
+    },
+    "loadavg_1m_mean_max": {
+      "value": [
+        13.4,
+        20.3
+      ],
+      "source": "stress/results/B/20261130T170252Z/b_summary.json key loadavg_1m_mean_max"
+    },
+    "checker_ok": {
+      "value": true,
+      "source": "stress/results/B/20261130T170252Z/check.json key ok"
+    },
+    "checker_quiescent": {
+      "value": true,
+      "source": "stress/results/B/20261130T170252Z/check.json key quiescent"
+    },
+    "checker_violations": {
+      "value": [],
+      "source": "stress/results/B/20261130T170252Z/check.json key violations"
+    },
+    "checker_acks": {
+      "value": 226916,
+      "source": "stress/results/B/20261130T170252Z/check.json key stats.acks"
+    },
+    "finding_300_301_recheck": {
+      "value": "PASS",
+      "source": "stress/results/BREAKER_PROGRESS.md line 83 ('FINDING-300 re-check: PASS')"
+    }
+  },
+  "E_chaos": {
+    "E1": {
+      "run_dir": "stress/results/E/20261130T173112Z",
+      "chaos_summary_source": "stress/results/E/20261130T173112Z/chaos_summary.json",
+      "chaos_summary": {
+        "injected": 10,
+        "recovered": 9,
+        "failed_to_recover": 1,
+        "in_flight": 0,
+        "recovery_s_max": 30.025,
+        "recovery_s_median": 10.035,
+        "by_fault": {
+          "api_pods": 1,
+          "kill_container": 3,
+          "pause_container": 1,
+          "redpanda_restart": 1,
+          "stop_container": 1,
+          "toxic_latency": 1,
+          "toxic_reset_peer": 1,
+          "toxic_timeout": 1
+        }
+      },
+      "scheduled_faults": {
+        "value": 10,
+        "source": "stress/results/BREAKER_PROGRESS.md line 88 ('10 faults scheduled')"
+      },
+      "executed_and_recovered": {
+        "value": 9,
+        "source": "stress/results/BREAKER_PROGRESS.md line 88 ('9 executed + recovered')",
+        "note": "chaos_summary 'injected 10' counts the failed api_pods injection"
+      },
+      "failed_to_execute": {
+        "value": 1,
+        "source": "stress/results/E/20261130T173112Z/chaos_events.jsonl line 3 (api_pods: 'no ready API pods to delete')"
+      },
+      "slowest_infra_recovery_s": {
+        "value": 30.025,
+        "source": "stress/results/E/20261130T173112Z/chaos_summary.json key recovery_s_max"
+      },
+      "worst_client_recovery_s": {
+        "value": 73,
+        "source": "stress/results/BREAKER_PROGRESS.md line 92 ('shard-0 kill 73 s')",
+        "note": "FINDING-304"
+      },
+      "unexpected_errors_narrative": {
+        "value": 5006,
+        "source": "stress/results/BREAKER_PROGRESS.md line 90 ('5,006 unexpected errors')"
+      },
+      "acks": {
+        "value": 89795,
+        "source": "stress/results/E/20261130T173112Z/check2.json key stats.acks"
+      },
+      "checker_after_rerun_ok": {
+        "value": true,
+        "source": "stress/results/E/20261130T173112Z/check2.json key ok"
+      },
+      "first_pass_checker_by_invariant": {
+        "value": {
+          "I8": 2
+        },
+        "source": "stress/results/E/20261130T173112Z/check.json key by_invariant",
+        "note": "I8 false positives while ladder lag > 0; stress/results/BREAKER_PROGRESS.md line 95 ('I8 can false-positive')"
+      }
+    },
+    "E2": {
+      "run_dir": "stress/results/E/20261130T174331Z",
+      "chaos_summary_source": "stress/results/E/20261130T174331Z/chaos_summary.json",
+      "chaos_summary": {
+        "injected": 4,
+        "recovered": 4,
+        "failed_to_recover": 0,
+        "in_flight": 0,
+        "recovery_s_max": 183.271,
+        "recovery_s_median": 5.28,
+        "by_fault": {
+          "api_pods": 3,
+          "stop_container": 1
+        }
+      },
+      "scheduled_faults": {
+        "value": 4,
+        "source": "stress/results/E/20261130T174331Z/chaos_summary.json key injected",
+        "note": "stress/results/BREAKER_PROGRESS.md line 97 ('**0 errors**, 90,550 acks')"
+      },
+      "acks": {
+        "value": 90550,
+        "source": "stress/results/E/20261130T174331Z/check.json key stats.acks"
+      },
+      "checker_ok": {
+        "value": true,
+        "source": "stress/results/E/20261130T174331Z/check.json key ok"
+      },
+      "redpanda_stop_s": {
+        "value": 180,
+        "source": "stress/results/E/20261130T174331Z/faults.jsonl (stop_container cpx-redpanda duration_s 180.0)"
+      }
+    },
+    "E3": {
+      "run_dir": "stress/results/E/20261130T183623Z (mover-kill churn; no chaos_events.jsonl)",
+      "bucket_moves": {
+        "value": 314,
+        "source": "stress/results/attacks/churn-20261130T183623Z/move_churn.json key moves",
+        "note": "stress/results/BREAKER_PROGRESS.md line 124 ('314 random bucket moves')"
+      },
+      "mover_sigkills": {
+        "value": 104,
+        "source": "stress/results/attacks/churn-20261130T183623Z/move_churn.json key killed"
+      },
+      "failed_redrives": {
+        "value": 0,
+        "source": "stress/results/attacks/churn-20261130T183623Z/move_churn.json key n_failures"
+      },
+      "acks": {
+        "value": 60281,
+        "source": "stress/results/E/20261130T183623Z/check.json key stats.acks"
+      },
+      "checker_ok": {
+        "value": true,
+        "source": "stress/results/E/20261130T183623Z/check.json key ok"
+      }
+    },
+    "total_scheduled_faults": {
+      "value": 14,
+      "source": "stress/results/BREAKER_PROGRESS.md line 99 ('HEADLINE E: 14 faults injected')"
+    },
+    "total_executed_faults": {
+      "value": 13,
+      "source": "stress/results/BREAKER_PROGRESS.md line 99 ('HEADLINE E: 14 faults injected')",
+      "derivation": "9 (E1) + 4 (E2) = 13"
+    },
+    "total_mover_sigkills": {
+      "value": 104,
+      "source": "stress/results/BREAKER_PROGRESS.md line 124 ('314 random bucket moves')"
+    },
+    "total_acks": {
+      "value": 240626,
+      "source": "handoff/breaker.md line 62 ('240,626 acks')",
+      "derivation": "89,795 (E1 check2.json) + 90,550 (E2 check.json) + 60,281 (E3 check.json) = 240,626"
+    },
+    "acknowledged_writes_lost": {
+      "value": 0,
+      "source": "stress/results/BREAKER_PROGRESS.md line 99 ('0 acknowledged writes lost')"
+    },
+    "headline_client_recovery_s": {
+      "value": "<=24 s except shard-0 kill (73 s)",
+      "source": "handoff/breaker.md line 63 ('client-visible recovery ≤ 24 s')"
+    },
+    "docker_kill_semantics": {
+      "value": "SIGKILL process crash, not power loss",
+      "source": "stress/results/BREAKER_PROGRESS.md line 101 ('`docker kill` = process crash')"
+    }
+  },
+  "F_double_labeling": {
+    "run_dir": "stress/results/F/20261130T175718Z",
+    "acks": {
+      "value": 100308,
+      "source": "stress/results/F/20261130T175718Z/summary.json key acks_total"
+    },
+    "total_errors": {
+      "value": 0,
+      "source": "stress/results/F/20261130T175718Z/summary.json key total_errors"
+    },
+    "label_submits_in_window": {
+      "value": 77970,
+      "source": "stress/results/F/20261130T175718Z/f_db.json key n"
+    },
+    "double_label_children": {
+      "value": 7762,
+      "source": "stress/results/F/20261130T175718Z/f_db.json key k"
+    },
+    "double_label_rate": {
+      "value": 0.09955,
+      "source": "stress/results/F/20261130T175718Z/f_db.json key double_label_rate",
+      "derivation": "7,762 / 77,970 = 0.09955"
+    },
+    "wilson95": {
+      "value": [
+        0.09747,
+        0.10167
+      ],
+      "source": "stress/results/F/20261130T175718Z/f_db.json key wilson95"
+    },
+    "consensus_pairs": {
+      "value": 7767,
+      "source": "stress/results/F/20261130T175718Z/f_db.json key pairs"
+    },
+    "agreed": {
+      "value": 6180,
+      "source": "stress/results/F/20261130T175718Z/f_db.json key agreed"
+    },
+    "agreement_rate": {
+      "value": 0.7957,
+      "source": "stress/results/F/20261130T175718Z/f_db.json key agreement_rate"
+    },
+    "disagreed": {
+      "value": 1587,
+      "source": "stress/results/F/20261130T175718Z/f_db.json key disagreed"
+    },
+    "disputed_both_tasks": {
+      "value": 1587,
+      "source": "stress/results/F/20261130T175718Z/f_db.json key disputed_both"
+    },
+    "pct_disagreements_to_admin": {
+      "value": 100.0,
+      "source": "stress/results/F/20261130T175718Z/f_db.json key pct_disagreements_to_admin"
+    },
+    "checker_ok": {
+      "value": true,
+      "source": "stress/results/F/20261130T175718Z/check.json key ok"
+    },
+    "duration_seconds_summary": {
+      "value": 607,
+      "source": "stress/results/F/20261130T175718Z/summary.json key seconds",
+      "note": "narrative says 600 s"
+    }
+  },
+  "G_ingest": {
+    "note": "LocalStack + ffmpeg thumbnails on 4 real shards; plateau is LocalStack/host bound, not the worker.",
+    "one_worker_files_per_s_steady": {
+      "value": 40.84,
+      "source": "stress/results/G/20261130T181040Z/ingest.json entry workers=1 key files_per_s_steady",
+      "note": "stress/results/BREAKER_PROGRESS.md line 112 ('**40.8 files/s** steady')"
+    },
+    "two_workers_files_per_s_steady": {
+      "value": 51.97,
+      "source": "stress/results/G/20261130T181040Z/ingest.json entry workers=2 key files_per_s_steady",
+      "note": "wall total files_per_s_total 49.1; stress/results/BREAKER_PROGRESS.md line 112 ('2 workers 52.0 total')"
+    },
+    "four_workers_files_per_s_steady": {
+      "value": 52.6,
+      "source": "stress/results/G/20261130T181040Z/ingest.json entry workers=4 key files_per_s_steady",
+      "note": "wall total files_per_s_total 49.68; stress/results/BREAKER_PROGRESS.md line 112 ('4 workers 52.6 total')"
+    },
+    "files_per_run": {
+      "value": 2000,
+      "source": "stress/results/G/20261130T181040Z/ingest.json key files"
+    },
+    "dlq": {
+      "value": 0,
+      "source": "stress/results/G/20261130T181040Z/ingest.json key dlq"
+    },
+    "video_messages_per_s_total": {
+      "value": 38.61,
+      "source": "stress/results/G/20261130T181634Z-video/ingest.json key messages_per_s_total",
+      "note": "stress/results/BREAKER_PROGRESS.md line 114 ('38.6 messages/s')"
+    },
+    "video_new_assets_per_s_steady": {
+      "value": 19.41,
+      "source": "stress/results/G/20261130T181634Z-video/ingest.json key files_per_s_steady",
+      "note": "stress/results/BREAKER_PROGRESS.md line 114 ('19.4 new assets/s')"
+    },
+    "video_ingested_of_files": {
+      "value": [
+        503,
+        1000
+      ],
+      "source": "stress/results/G/20261130T181634Z-video/ingest.json keys ingested, files",
+      "derivation": "1000 - 503 = 497 duplicates skipped by hash"
+    },
+    "projection_not_measured": {
+      "value": "10 TB/day of 2 MB images ~ 2 workers + headroom 3",
+      "source": "handoff/breaker.md line 77 ('10 TB/day of 2 MB images')"
+    },
+    "failed_run": {
+      "value": "G/20261130T181030Z: asyncpg DataError, no result",
+      "source": "stress/results/G/20261130T181030Z.out (tail)"
+    }
+  },
+  "C_petabyte_metadata": {
+    "status": "not measured",
+    "reason": {
+      "value": "20M seed stopped at diskguard soft cap; resuming would exceed the 2.9 TB hard cap; C load run not started",
+      "source": "stress/results/BREAKER_PROGRESS.md line 167 ('NOT STARTED — would exceed the 2.9 TB hard cap')"
+    },
+    "pause_file": {
+      "value": "stress/results/DISKGUARD_PAUSED (reason soft, action ASK THE USER)",
+      "source": "stress/results/DISKGUARD_PAUSED"
+    },
+    "partial_context_not_a_C_measurement": {
+      "seed_200k_bytes_per_asset_kb": {
+        "value": 4.35,
+        "source": "stress/results/BREAKER_PROGRESS.md line 147 ('870.8 MB on disk')"
+      },
+      "seed_20M_stopped_at_assets": {
+        "value": 16953632,
+        "source": "stress/results/BREAKER_PROGRESS.md line 160 ('Stopped at 16,953,632 assets')"
+      },
+      "seed_20M_stopped_at_tasks": {
+        "value": 50858196,
+        "source": "stress/results/BREAKER_PROGRESS.md line 160 ('Stopped at 16,953,632 assets')"
+      },
+      "seed_20M_db_gb": {
+        "value": 57,
+        "source": "stress/results/BREAKER_PROGRESS.md line 160 ('Stopped at 16,953,632 assets')"
+      }
+    }
+  },
+  "D_races": {
+    "run": "stress/results/D/20261130T164126Z/pytest.log (cpx-testpg RAM Postgres, correctness only)",
+    "passed": {
+      "value": 9,
+      "source": "stress/results/D/20261130T164126Z/pytest.log line 42"
+    },
+    "pytest_seconds": {
+      "value": 1139.73,
+      "source": "stress/results/D/20261130T164126Z/pytest.log line 42 ('9 passed in 1139.73s')"
+    },
+    "rounds": {
+      "value": 1200,
+      "source": "stress/results/BREAKER_PROGRESS.md line 65 ('CORPUS_RACE_ROUNDS=1200')"
+    },
+    "claimers_per_round": {
+      "value": 1000,
+      "source": "stress/results/BREAKER_PROGRESS.md line 65 ('1,000')"
+    },
+    "claims_total": {
+      "value": 1200000,
+      "source": "stress/results/BREAKER_PROGRESS.md line 66 ('= 1.2M claims')",
+      "derivation": "1,200 rounds x 1,000 claimers = 1.2M claims"
+    },
+    "winners_per_round": {
+      "value": "exactly 1 winner + 1 leases row per round",
+      "source": "stress/results/BREAKER_PROGRESS.md line 66 ('exactly 1 winner + 1 leases row per round')"
+    },
+    "claim_storm_seconds": {
+      "value": 1101,
+      "source": "stress/results/BREAKER_PROGRESS.md line 66 ('1,101 s')"
+    },
+    "regression_FINDING_002": {
+      "value": "PASSES (was strict xfail)",
+      "source": "stress/results/BREAKER_PROGRESS.md line 69 ('FINDING-002 regression now PASSES')"
+    }
+  },
+  "SSD_ledger": {
+    "brief_statement_verbatim": {
+      "value": "diskguard status later read 3.279 TB device-wide, with ~0.77 TB written by non-Corpus processes while Corpus was frozen",
+      "source": "task brief (not in any repo file)"
+    },
+    "file_statement_diskguard_later_TB": {
+      "value": 3.276,
+      "source": "stress/results/BREAKER_PROGRESS.md line 178 ('3.276 TB since baseline')",
+      "note": "file says 3.276, not 3.279; no repo file contains 3.279"
+    },
+    "file_statement_outside_ledger_GB": {
+      "value": 772,
+      "source": "stress/results/BREAKER_PROGRESS.md line 179 ('+772 GB were written device-wide')",
+      "derivation": "3.276 - 2.503 = 0.773 TB (source states 772 GB, rounding)"
+    },
+    "file_statement_attribution": {
+      "value": "not attributable from the breaker side; no breaker process running; other agents' work, fixer worktrees and a pytest run were possible causes",
+      "source": "stress/results/BREAKER_PROGRESS.md line 180 ('Not attributable')"
+    },
+    "baseline_ssd_bytes_written": {
+      "value": 1016105148416,
+      "source": "stress/results/disk_baseline.json key ssd_bytes_written"
+    },
+    "last_ledger_cumulative_bytes_since_baseline": {
+      "value": 2503292575744,
+      "source": "stress/results/disk_ledger.csv last data line (line 1556), column cumulative_bytes_since_baseline (epoch 1796071079.549, phase seed-20M)"
+    },
+    "last_ledger_cumulative_TB_decimal": {
+      "value": 2.503,
+      "source": "stress/results/BREAKER_PROGRESS.md line 159 ('2.503 TB at 20:37:59Z')"
+    },
+    "caps": {
+      "value": {
+        "soft_TB": 2.5,
+        "hard_TB": 2.9,
+        "absolute_TB": 3.0
+      },
+      "source": "stress/results/BREAKER_PROGRESS.md line 161 ('Cumulative now 2.512 TB (soft 2.5 TB, hard 2.9 TB, absolute 3 TB)')"
+    },
+    "note": "The two readings conflict on the exact later figure (3.279 in brief vs 3.276 in file) and on attribution of the extra writes; neither source resolves it."
+  },
+  "findings": {
+    "see": "stress/results/summary/findings.csv"
+  }
+}

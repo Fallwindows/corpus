@@ -1,0 +1,43 @@
+# cpx-relay: outbox relay / event consumers, scaled by KEDA on Kafka consumer-group lag.
+# Requires KEDA CRDs (installed by k3d-up.sh). Assumes `python -m corpus.cli relay` (api builder).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cpx-relay
+  labels: {app: cpx-relay, app.kubernetes.io/part-of: corpusplat}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: cpx-relay}
+  template:
+    metadata:
+      labels: {app: cpx-relay}
+    spec:
+      containers:
+        - name: relay
+          image: cpx-api:dev
+          imagePullPolicy: Never
+          command: ["python", "-m", "corpus.cli", "relay"]
+          envFrom: [{configMapRef: {name: cpx-config}}]
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: cpx-relay
+spec:
+  scaleTargetRef: {name: cpx-relay}
+  minReplicaCount: 1
+  maxReplicaCount: 8
+  pollingInterval: 10
+  cooldownPeriod: 30
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: host.k3d.internal:16093
+        consumerGroup: identity-ladder
+        topic: corpus.events
+        lagThreshold: "100"
+        offsetResetPolicy: latest

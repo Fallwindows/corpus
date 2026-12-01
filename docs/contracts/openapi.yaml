@@ -1,0 +1,102 @@
+openapi: 3.1.0
+info:
+  title: Corpus labeling API (v0)
+  version: 0.1.0
+  description: >
+    Stateless FastAPI service. Auth v0 = X-Worker-Id header (+ X-Admin: 1 for admin routes).
+    Every mutating route REQUIRES Idempotency-Key (1..128 chars). Replays of the same key + same
+    body return the original response with header Idempotent-Replay: true. Errors use
+    {"error": {"code": <ErrorCode>, "message": str}}. Behaviour: docs/contracts/behavior.md.
+    Models: corpus/contracts/interfaces.py (the Pydantic classes named below).
+paths:
+  /healthz: {get: {summary: liveness, responses: {"200": {description: ok}}}}
+  /readyz:  {get: {summary: "readiness (>=1 shard reachable; identity not required, FINDING-304)", responses: {"200": {description: ok}, "503": {description: not ready}}}}
+  /metrics: {get: {summary: Prometheus text metrics, responses: {"200": {description: ok}}}}
+
+  /v1/tasks/claim:
+    post:
+      summary: Lease the next task for this worker (labeler or reviewer role)
+      parameters: [{$ref: "#/components/parameters/WorkerId"}]
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/ClaimRequest"}}}}
+      responses:
+        "200": {description: leased, content: {application/json: {schema: {$ref: "#/components/schemas/Lease"}}}}
+        "204": {description: no task available}
+        "403": {description: WORKER_NOT_ALLOWED}
+        "429": {description: TOO_MANY_LEASES}
+
+  /v1/tasks/{task_ref}/submit:
+    post:
+      summary: Submit a label for a leased label / double_label / gold task
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {$ref: "#/components/parameters/IdemKey"}, {$ref: "#/components/parameters/TaskRef"}]
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/SubmitRequest"}}}}
+      responses:
+        "200": {description: accepted (or idempotent replay), content: {application/json: {schema: {$ref: "#/components/schemas/SubmitResult"}}}}
+        "403": {description: WORKER_NOT_ALLOWED}
+        "404": {description: NOT_FOUND}
+        "409": {description: "LEASE_EXPIRED | LEASE_MISMATCH | INVALID_STATE | IDEMPOTENCY_CONFLICT"}
+        "422": {description: INVALID_PAYLOAD}
+        "503": {description: "UNAVAILABLE (shard down; safe to retry with same key)"}
+
+  /v1/reviews/{task_ref}/decide:
+    post:
+      summary: Record a reviewer decision on a leased review / recheck task
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {$ref: "#/components/parameters/IdemKey"}, {$ref: "#/components/parameters/TaskRef"}]
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/ReviewRequest"}}}}
+      responses:
+        "200": {description: recorded, content: {application/json: {schema: {$ref: "#/components/schemas/ReviewResult"}}}}
+        "403": {description: WORKER_NOT_ALLOWED}
+        "409": {description: "LEASE_EXPIRED | LEASE_MISMATCH | INVALID_STATE | IDEMPOTENCY_CONFLICT"}
+
+  /v1/tasks/{task_ref}/release:
+    post:
+      summary: Give a lease back early (task returns to queued)
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {$ref: "#/components/parameters/IdemKey"}, {$ref: "#/components/parameters/TaskRef"}]
+      requestBody: {content: {application/json: {schema: {type: object, properties: {lease_token: {type: integer}}, required: [lease_token]}}}}
+      responses: {"200": {description: released}, "409": {description: LEASE_MISMATCH}}
+
+  /v1/workers/me:
+    get:
+      summary: Current ladder status for the calling worker
+      parameters: [{$ref: "#/components/parameters/WorkerId"}]
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/WorkerStatus"}}}}}
+
+  /v1/admin/disputes:
+    get:
+      summary: List open disputes (from the OpenSearch read model; eventually consistent)
+      parameters: [{name: limit, in: query, schema: {type: integer, default: 50}}, {name: kind, in: query, schema: {type: string}}]
+      responses: {"200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/DisputeView"}}}}}}
+
+  /v1/admin/disputes/{dispute_ref}/resolve:
+    post:
+      summary: Admin decision on a dispute (always hits the owning shard)
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {$ref: "#/components/parameters/IdemKey"}, {name: dispute_ref, in: path, required: true, schema: {type: string}}]
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/ResolveRequest"}}}}
+      responses: {"200": {description: resolved}, "409": {description: "INVALID_STATE | IDEMPOTENCY_CONFLICT"}}
+
+  /v1/admin/workers:
+    post:
+      summary: Create/enroll a worker (v0 onboarding stub; idempotent on worker_id)
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/CreateWorker"}}}}
+      responses: {"200": {description: ok}}
+
+  /v1/admin/routing:
+    get:
+      summary: Current shards, bucket counts per shard, routing_version, migrations in flight
+      responses: {"200": {description: ok}}
+
+components:
+  parameters:
+    WorkerId: {name: X-Worker-Id, in: header, required: true, schema: {type: string, format: uuid}}
+    IdemKey: {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
+    TaskRef: {name: task_ref, in: path, required: true, schema: {type: string, pattern: "^t[0-9a-f]{35}$"}}
+  schemas:
+    ClaimRequest: {description: "interfaces.ClaimRequest"}
+    Lease: {description: "interfaces.Lease"}
+    SubmitRequest: {description: "interfaces.SubmitRequest"}
+    SubmitResult: {description: "interfaces.SubmitResult"}
+    ReviewRequest: {description: "interfaces.ReviewRequest"}
+    ReviewResult: {description: "interfaces.ReviewResult"}
+    ResolveRequest: {description: "interfaces.ResolveRequest"}
+    DisputeView: {description: "interfaces.DisputeView"}
+    WorkerStatus: {description: "interfaces.WorkerStatusView"}
+    CreateWorker: {description: "interfaces.CreateWorker"}

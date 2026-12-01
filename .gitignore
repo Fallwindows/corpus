@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.hypothesis/
+stress/results/raw/
+reports/video/frames/
+*.egg-info/
+.worktrees/
+.claude/

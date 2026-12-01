@@ -1,0 +1,32 @@
+{
+  "topic": "corpus.events",
+  "envelope": {
+    "event_id": "uuid (unique; consumers dedupe on it)",
+    "event_type": "one of the keys of `events`",
+    "occurred_at": "RFC3339 timestamp from the database (now())",
+    "shard_id": "string, shard that wrote it (identity events: \"identity\")",
+    "bucket": "int 0..4095 (identity events: -1)",
+    "aggregate_id": "uuid (task_id, dispute_id, worker_id ...); Kafka message key",
+    "schema_version": 1,
+    "payload": "object, per event_type below"
+  },
+  "events": {
+    "TaskCreated":        {"task_id": "uuid", "task_ref": "str", "kind": "str", "project_id": "uuid", "asset_id": "uuid", "parent_task_id": "uuid|null"},
+    "TaskLeased":         {"task_id": "uuid", "task_ref": "str", "worker_id": "uuid", "lease_version": "int", "expires_at": "ts"},
+    "LeaseExpired":       {"task_id": "uuid", "task_ref": "str", "worker_id": "uuid", "lease_version": "int"},
+    "LabelSubmitted":     {"task_id": "uuid", "task_ref": "str", "label_id": "uuid", "worker_id": "uuid", "kind": "str", "project_id": "uuid", "asset_id": "uuid", "next_state": "str", "created_at": "ts"},
+    "GoldScored":         {"task_id": "uuid", "label_id": "uuid", "worker_id": "uuid", "project_id": "uuid", "passed": "bool", "score": "float"},
+    "DoubleLabelRequested": {"task_id": "uuid", "double_task_id": "uuid", "labeler_id": "uuid"},
+    "ConsensusCompared":  {"pair_id": "uuid", "first_task_id": "uuid", "second_task_id": "uuid", "first_worker_id": "uuid", "second_worker_id": "uuid", "score": "float", "agreed": "bool", "comparer": "str"},
+    "ReviewRecorded":     {"review_id": "uuid", "review_task_id": "uuid", "reviewed_task_id": "uuid", "label_id": "uuid", "reviewer_id": "uuid", "labeler_id": "uuid", "decision": "approve|reject", "is_recheck": "bool"},
+    "DisputeOpened":      {"dispute_id": "uuid", "dispute_ref": "str", "task_id": "uuid", "kind": "str", "ref_id": "uuid|null", "labeler_id": "uuid", "asset_id": "uuid"},
+    "DisputeResolved":    {"dispute_id": "uuid", "dispute_ref": "str", "task_id": "uuid", "kind": "str", "resolution": "approve|reject", "resolved_by": "uuid", "labeler_id": "uuid", "label_id": "uuid|null"},
+    "WorkApproved":       {"task_id": "uuid", "worker_id": "uuid", "entry_id": "uuid"},
+    "WorkReversed":       {"task_id": "uuid", "worker_id": "uuid", "entry_id": "uuid", "reason": "str"},
+    "RecheckQueued":      {"saga_id": "uuid", "worker_id": "uuid", "task_id": "uuid", "recheck_task_id": "uuid"},
+    "WorkerStatusChanged": {"worker_id": "uuid", "from": "str", "to": "str", "status_version": "int", "reason": "str"},
+    "BucketMoved":        {"bucket": "int", "from_shard": "str", "to_shard": "str", "epoch": "int", "fence_ms": "int", "rows": "int"},
+    "ShardProvisioned":   {"shard_id": "str", "reason": "str"},
+    "AssetIngested":      {"asset_id": "uuid", "sha256": "str", "project_id": "uuid", "bytes": "int", "media_type": "str"}
+  }
+}

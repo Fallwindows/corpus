@@ -1,0 +1,50 @@
+[
+  {
+    "name": "shard-0",
+    "listen": "0.0.0.0:16640",
+    "upstream": "host.docker.internal:16540",
+    "enabled": true
+  },
+  {
+    "name": "shard-1",
+    "listen": "0.0.0.0:16641",
+    "upstream": "host.docker.internal:16541",
+    "enabled": true
+  },
+  {
+    "name": "shard-2",
+    "listen": "0.0.0.0:16642",
+    "upstream": "host.docker.internal:16542",
+    "enabled": true
+  },
+  {
+    "name": "shard-3",
+    "listen": "0.0.0.0:16643",
+    "upstream": "host.docker.internal:16543",
+    "enabled": true
+  },
+  {
+    "name": "shard-4",
+    "listen": "0.0.0.0:16644",
+    "upstream": "host.docker.internal:16544",
+    "enabled": true
+  },
+  {
+    "name": "shard-5",
+    "listen": "0.0.0.0:16645",
+    "upstream": "host.docker.internal:16545",
+    "enabled": true
+  },
+  {
+    "name": "shard-6",
+    "listen": "0.0.0.0:16646",
+    "upstream": "host.docker.internal:16546",
+    "enabled": true
+  },
+  {
+    "name": "shard-7",
+    "listen": "0.0.0.0:16647",
+    "upstream": "host.docker.internal:16547",
+    "enabled": true
+  }
+]

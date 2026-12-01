@@ -1,0 +1,12 @@
+name: breaker-experiment-e
+faults:
+  - {at: 15,  fault: toxic_latency,    target: shard-0, duration: 30, latency_ms: 300, jitter_ms: 100}
+  - {at: 60,  fault: kill_container,   target: cpx-shard-0, down_s: 5}
+  - {at: 130, fault: api_pods,         count: 2}
+  - {at: 180, fault: redpanda_restart, duration: 20}
+  - {at: 240, fault: toxic_reset_peer, target: shard-0, duration: 10}
+  - {at: 280, fault: kill_container,   target: cpx-redis, down_s: 5}
+  - {at: 330, fault: stop_container,   target: cpx-identity, duration: 20}
+  - {at: 390, fault: toxic_timeout,    target: shard-0, duration: 10, timeout_ms: 0}
+  - {at: 430, fault: kill_container,   target: cpx-shard-1, down_s: 0}
+  - {at: 480, fault: pause_container,  target: cpx-shard-2, duration: 10}

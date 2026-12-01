@@ -1,0 +1,15 @@
+run,fault_id,time_utc,fault,target,recovery_s_infra,recovery_s_client,errors_during,zero_ack_s,acks_lost,source,note
+E1,f0001,2026-11-30T17:32:00Z,toxic_latency,shard-0,30.025,0,0,0,0,E/20261130T173112Z/chaos_events.jsonl line 1; E/20261130T173112Z/recovery.json entry 1,
+E1,f0002,2026-11-30T17:32:45Z,kill_container,cpx-shard-0,9.993,73,3222,61,0,E/20261130T173112Z/chaos_events.jsonl line 2; E/20261130T173112Z/recovery.json entry 2,
+E1,f0004,2026-11-30T17:34:45Z,redpanda_restart,cpx-redpanda,22.905,23,0,0,0,E/20261130T173112Z/chaos_events.jsonl line 4; E/20261130T173112Z/recovery.json entry 4,
+E1,f0005,2026-11-30T17:35:45Z,toxic_reset_peer,shard-0,10.023,10,5,0,0,E/20261130T173112Z/chaos_events.jsonl line 5; E/20261130T173112Z/recovery.json entry 5,
+E1,f0006,2026-11-30T17:36:25Z,kill_container,cpx-redis,5.768,6,0,0,0,E/20261130T173112Z/chaos_events.jsonl line 6; E/20261130T173112Z/recovery.json entry 6,
+E1,f0007,2026-11-30T17:37:15Z,stop_container,cpx-identity,23.288,24,1721,15,0,E/20261130T173112Z/chaos_events.jsonl line 7; E/20261130T173112Z/recovery.json entry 7,
+E1,f0008,2026-11-30T17:38:15Z,toxic_timeout,shard-0,10.035,0,0,0,0,E/20261130T173112Z/chaos_events.jsonl line 8; E/20261130T173112Z/recovery.json entry 8,
+E1,f0009,2026-11-30T17:38:55Z,kill_container,cpx-shard-1,9.362,10,31,0,0,E/20261130T173112Z/chaos_events.jsonl line 9; E/20261130T173112Z/recovery.json entry 9,
+E1,f0010,2026-11-30T17:39:45Z,pause_container,cpx-shard-2,12.581,13,8,0,0,E/20261130T173112Z/chaos_events.jsonl line 10; E/20261130T173112Z/recovery.json entry 10,
+E2,f0001,2026-11-30T17:44:24Z,api_pods,app=cpx-api,2.863,0,0,0,0,E/20261130T174331Z/chaos_events.jsonl line 1; E/20261130T174331Z/recovery.json entry 1,
+E2,f0002,2026-11-30T17:45:24Z,api_pods,app=cpx-api,5.28,3,0,0,0,E/20261130T174331Z/chaos_events.jsonl line 2; E/20261130T174331Z/recovery.json entry 2,
+E2,f0003,2026-11-30T17:46:24Z,api_pods,app=cpx-api,3.571,0,0,0,0,E/20261130T174331Z/chaos_events.jsonl line 3; E/20261130T174331Z/recovery.json entry 3,
+E2,f0004,2026-11-30T17:47:24Z,stop_container,cpx-redpanda,183.271,186,0,0,0,E/20261130T174331Z/chaos_events.jsonl line 4; E/20261130T174331Z/recovery.json entry 4,
+E3,churn (104 kills),,mover SIGKILL during bucket move,"rebalancer movers, 3 churn loops, 4 shards",,,0,,0,"stress/results/attacks/churn-20261130T183623Z/move_churn.json keys moves, killed, n_failures; E/20261130T183623Z/check.json","aggregate: 314 moves, 104 SIGKILLed movers, 0 failed re-drives; no per-kill timestamps or recovery in source"

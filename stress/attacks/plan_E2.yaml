@@ -1,0 +1,6 @@
+name: breaker-e2-pods-and-kafka-outage
+faults:
+  - {at: 20,  fault: api_pods, count: 2}
+  - {at: 80,  fault: api_pods, count: 3}
+  - {at: 140, fault: api_pods, count: 2}
+  - {at: 200, fault: stop_container, target: cpx-redpanda, duration: 180}

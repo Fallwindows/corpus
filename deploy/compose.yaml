@@ -1,0 +1,167 @@
+# Base local stack (orchestrator-owned skeleton; infra agent extends it, keeping names & ports).
+# Coexistence: project name corpusplat, container names cpx-*, label com.corpusplat=1,
+# 127.0.0.1-only bindings in the 16xxx range (docs/contracts/coexistence.md).
+name: corpusplat
+
+x-pg: &pg
+  image: postgres:16
+  environment:
+    POSTGRES_USER: corpus
+    POSTGRES_PASSWORD: corpus
+    POSTGRES_DB: corpus
+  command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+  labels: {com.corpusplat: "1"}
+  logging: {driver: json-file, options: {max-size: 20m, max-file: "2"}}
+  shm_size: 1g
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U corpus"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+services:
+  identity:
+    <<: *pg
+    container_name: cpx-identity
+    ports: ["127.0.0.1:16530:5432"]
+    environment: {POSTGRES_USER: corpus, POSTGRES_PASSWORD: corpus, POSTGRES_DB: corpus_identity}
+    volumes: ["./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro", "cpx-identity-data:/var/lib/postgresql/data"]
+  shard0:
+    <<: *pg
+    container_name: cpx-shard-0
+    ports: ["127.0.0.1:16540:5432"]
+    volumes: ["./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro", "cpx-shard-0-data:/var/lib/postgresql/data"]
+  shard1:
+    <<: *pg
+    container_name: cpx-shard-1
+    profiles: ["four"]
+    ports: ["127.0.0.1:16541:5432"]
+    volumes: ["./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro", "cpx-shard-1-data:/var/lib/postgresql/data"]
+  shard2:
+    <<: *pg
+    container_name: cpx-shard-2
+    profiles: ["four"]
+    ports: ["127.0.0.1:16542:5432"]
+    volumes: ["./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro", "cpx-shard-2-data:/var/lib/postgresql/data"]
+  shard3:
+    <<: *pg
+    container_name: cpx-shard-3
+    profiles: ["four"]
+    ports: ["127.0.0.1:16543:5432"]
+    volumes: ["./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro", "cpx-shard-3-data:/var/lib/postgresql/data"]
+  testpg:
+    # Test-only Postgres: data in RAM (tmpfs), fsync off. Throwaway test databases
+    # (corpus.common.testing.temp_cluster) live here so test churn never writes the SSD
+    # (decisions.md #19). NEVER used for durability measurements.
+    image: postgres:16
+    container_name: cpx-testpg
+    environment: {POSTGRES_USER: corpus, POSTGRES_PASSWORD: corpus, POSTGRES_DB: corpus}
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off",
+              "-c", "max_connections=800", "-c", "shared_buffers=512MB", "-c", "logging_collector=off"]
+    ports: ["127.0.0.1:16531:5432"]
+    tmpfs: ["/var/lib/postgresql/data:size=6g"]
+    shm_size: 1g
+    labels: {com.corpusplat: "1"}
+    logging: {driver: json-file, options: {max-size: 20m, max-file: "2"}}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U corpus"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:7
+    container_name: cpx-redis
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "2gb"]
+    ports: ["127.0.0.1:16379:6379"]
+    tmpfs: ["/data"]
+    labels: {com.corpusplat: "1"}
+  redpanda:
+    image: redpandadata/redpanda:v24.2.7
+    container_name: cpx-redpanda
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=2
+      - --memory=2G
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092,pods://0.0.0.0:19093
+      - --advertise-kafka-addr=internal://redpanda:9092,external://127.0.0.1:16092,pods://host.k3d.internal:16093
+    ports: ["127.0.0.1:16092:19092", "127.0.0.1:16093:19093", "127.0.0.1:16644:9644"]
+    labels: {com.corpusplat: "1"}
+    logging: {driver: json-file, options: {max-size: 20m, max-file: "2"}}
+  localstack:
+    image: localstack/localstack:3.8
+    container_name: cpx-localstack
+    environment: {SERVICES: "s3,sqs,dynamodb", PERSISTENCE: "0", EAGER_SERVICE_LOADING: "1"}
+    ports: ["127.0.0.1:16566:4566"]
+    labels: {com.corpusplat: "1"}
+    logging: {driver: json-file, options: {max-size: 20m, max-file: "2"}}
+
+  # Retention is applied at runtime (the --set CLI flag does not work on this Redpanda version).
+  redpanda-init:
+    image: redpandadata/redpanda:v24.2.7
+    container_name: cpx-redpanda-init
+    depends_on: {redpanda: {condition: service_started}}
+    restart: "no"
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        for i in $$(seq 1 60); do rpk -X admin.hosts=redpanda:9644 cluster health >/dev/null 2>&1 && break; sleep 1; done
+        rpk -X admin.hosts=redpanda:9644 cluster config set log_retention_ms 3600000
+        rpk -X admin.hosts=redpanda:9644 cluster config set retention_bytes 2147483648
+        rpk -X admin.hosts=redpanda:9644 cluster config get log_retention_ms
+        rpk -X admin.hosts=redpanda:9644 cluster config get retention_bytes
+    labels: {com.corpusplat: "1"}
+  opensearch:
+    image: opensearchproject/opensearch:2.17.1
+    container_name: cpx-opensearch
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g"
+      bootstrap.memory_lock: "false"
+    ulimits: {nofile: {soft: 65536, hard: 65536}}
+    ports: ["127.0.0.1:16920:9200"]
+    tmpfs: ["/usr/share/opensearch/data:uid=1000,gid=1000,mode=0770"]
+    labels: {com.corpusplat: "1"}
+    logging: {driver: json-file, options: {max-size: 20m, max-file: "2"}}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=2s' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  # Toxiproxy: proxies are declared in toxiproxy/proxies.json (loaded at start; no init job needed).
+  # Host ports 16640-16647 -> shard-0..7 (host.docker.internal:16540+N). NOTE: 16644 is already the
+  # Redpanda admin port in coexistence.md, so the shard-4 proxy is published on 16648 instead.
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.9.0
+    container_name: cpx-toxiproxy
+    command: ["-host=0.0.0.0", "-config=/etc/toxiproxy/proxies.json"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: ["./toxiproxy/proxies.json:/etc/toxiproxy/proxies.json:ro"]
+    ports:
+      - "127.0.0.1:16474:8474"
+      - "127.0.0.1:16640:16640"
+      - "127.0.0.1:16641:16641"
+      - "127.0.0.1:16642:16642"
+      - "127.0.0.1:16643:16643"
+      - "127.0.0.1:16648:16644"
+      - "127.0.0.1:16645:16645"
+      - "127.0.0.1:16646:16646"
+      - "127.0.0.1:16647:16647"
+    labels: {com.corpusplat: "1"}
+    logging: {driver: json-file, options: {max-size: 20m, max-file: "2"}}
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  cpx-identity-data: {labels: {com.corpusplat: "1"}}
+  cpx-shard-0-data: {labels: {com.corpusplat: "1"}}
+  cpx-shard-1-data: {labels: {com.corpusplat: "1"}}
+  cpx-shard-2-data: {labels: {com.corpusplat: "1"}}
+  cpx-shard-3-data: {labels: {com.corpusplat: "1"}}

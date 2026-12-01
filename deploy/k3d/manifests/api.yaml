@@ -1,0 +1,96 @@
+# API Deployment + Service + Ingress + HPA. Pods reach compose services via host.k3d.internal.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cpx-config
+  labels: {app.kubernetes.io/part-of: corpusplat}
+data:
+  CORPUS_IDENTITY_DSN: postgresql://corpus:corpus@host.k3d.internal:16530/corpus_identity
+  CORPUS_REDIS_URL: redis://host.k3d.internal:16379/0
+  # pods:// listener of the compose Redpanda (advertises host.k3d.internal:16093)
+  CORPUS_KAFKA: host.k3d.internal:16093
+  CORPUS_AWS_ENDPOINT: http://host.k3d.internal:16566
+  CORPUS_OPENSEARCH: http://host.k3d.internal:16920
+  # shard DSNs in identity.shards are 127.0.0.1:1654x (host view); pods rewrite the host
+  CORPUS_DSN_HOST_MAP: "127.0.0.1=host.k3d.internal"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cpx-api
+  labels: {app: cpx-api, app.kubernetes.io/part-of: corpusplat}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: cpx-api}
+  template:
+    metadata:
+      labels: {app: cpx-api}
+    spec:
+      # preStop 10 s (endpoint/Traefik propagation) + uvicorn drain <= 25 s + margin
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: api
+          image: cpx-api:dev
+          imagePullPolicy: Never
+          ports: [{containerPort: 8000, name: http}]
+          envFrom: [{configMapRef: {name: cpx-config}}]
+          resources:
+            requests: {cpu: 250m, memory: 256Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          lifecycle:
+            preStop:
+              # keep serving while the endpoint is removed from Service/Traefik, then SIGTERM
+              exec: {command: ["sleep", "10"]}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            # FINDING-304: /readyz probes shards concurrently with a 0.3 s per-shard budget plus a
+            # 0.3 s best-effort shard-list refresh (~0.6 s worst case); 2 s leaves headroom under load.
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            initialDelaySeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cpx-api
+  labels: {app: cpx-api}
+spec:
+  selector: {app: cpx-api}
+  ports: [{name: http, port: 80, targetPort: http}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cpx-api
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: cpx-api, port: {number: 80}}}}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: cpx-api
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: cpx-api}
+  minReplicas: 1
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 60}}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - {type: Pods, value: 4, periodSeconds: 15}
+    scaleDown:
+      stabilizationWindowSeconds: 30
+      policies:
+        - {type: Percent, value: 100, periodSeconds: 15}

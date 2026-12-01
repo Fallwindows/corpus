@@ -1,0 +1,7 @@
+.git
+.venv
+.claude
+stress/results
+**/__pycache__
+**/*.pyc
+.pytest_cache
