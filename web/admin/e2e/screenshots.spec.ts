@@ -1,7 +1,8 @@
 import { test } from "@playwright/test";
 
 // Run with: SHOTS=1 npx playwright test e2e/screenshots.spec.ts
-const FAKE = "http://127.0.0.1:16814";
+// Python fake in proxy mode; in demo mode (E2E_DEMO=1) the dev routes live on the app itself under /api.
+const FAKE = process.env.E2E_DEMO === "1" ? "http://127.0.0.1:16822/api" : "http://127.0.0.1:16814";
 const OUT = "docs/screenshots";
 const SIZES = [
   { w: 1440, h: 900 },

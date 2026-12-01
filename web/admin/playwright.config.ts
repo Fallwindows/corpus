@@ -1,23 +1,38 @@
 import { defineConfig } from "@playwright/test";
 
-// Fake API (in-memory) on 16814, Next (production build) on 16812. Both bound to 127.0.0.1.
+// Two modes:
+//  - default: Python fake API (in-memory) on 16814 + Next production build (built WITH CORPUS_API_URL set) on 16812.
+//  - E2E_DEMO=1: no backend; Next production build (built WITHOUT CORPUS_API_URL) on 16822 serves the demo API itself.
+// Everything is bound to 127.0.0.1.
+const demo = process.env.E2E_DEMO === "1";
+
 export default defineConfig({
   testDir: "e2e",
   timeout: 30_000,
   workers: 1,
-  use: { baseURL: "http://127.0.0.1:16812", channel: "chrome" },
-  webServer: [
-    {
-      command: "<repo>/.venv/bin/python dev/fake_api.py --port 16814",
-      url: "http://127.0.0.1:16814/healthz",
-      reuseExistingServer: false,
-      cwd: __dirname,
-    },
-    {
-      command: "CORPUS_API_URL=http://127.0.0.1:16814 nice -n 5 npx next start -H 127.0.0.1 -p 16812",
-      url: "http://127.0.0.1:16812",
-      reuseExistingServer: false,
-      cwd: __dirname,
-    },
-  ],
+  use: { baseURL: demo ? "http://127.0.0.1:16822" : "http://127.0.0.1:16812", channel: "chrome" },
+  webServer: demo
+    ? [
+        {
+          command: "npx next start -H 127.0.0.1 -p 16822",
+          url: "http://127.0.0.1:16822/api/healthz",
+          reuseExistingServer: false,
+          cwd: __dirname,
+        },
+      ]
+    : [
+        {
+          command: "<repo>/.venv/bin/python dev/fake_api.py --port 16814",
+          url: "http://127.0.0.1:16814/healthz",
+          reuseExistingServer: false,
+          cwd: __dirname,
+        },
+        {
+          // CORPUS_API_URL must also have been set when the app was built (rewrites are baked in at build time).
+          command: "CORPUS_API_URL=http://127.0.0.1:16814 nice -n 5 npx next start -H 127.0.0.1 -p 16812",
+          url: "http://127.0.0.1:16812",
+          reuseExistingServer: false,
+          cwd: __dirname,
+        },
+      ],
 });

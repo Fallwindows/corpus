@@ -4,8 +4,9 @@ import { homedir } from "os";
 import { join } from "path";
 
 /**
- * E2E against `next start` on 127.0.0.1:16811 with the dev fake API on 127.0.0.1:16810
- * (coexistence.md: only these two ports). Both servers must already be running — see
+ * E2E against `next start` (LABELER_URL, default 127.0.0.1:16811). Proxy mode: dev fake API on 127.0.0.1:16810 (dev/run-e2e.sh).
+ * Demo mode: dev/run-e2e-demo.sh (LABELER_URL=:16821, FAKE_API_URL=<url>/api, no Python server).
+ * (coexistence.md: only these ports.) Servers must already be running — see
  * handoff/web-labeler.md. We do not download browsers: PW_CHROMIUM overrides the binary; otherwise a
  * cached Playwright Chromium headless shell is used if present, else the installed Google Chrome.
  */

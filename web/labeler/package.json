@@ -10,6 +10,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "e2e": "dev/run-e2e.sh",
+    "e2e:demo": "dev/run-e2e-demo.sh",
     "screenshots": "SCREENSHOTS=1 dev/run-e2e.sh screenshots",
     "icons": "node dev/make-icons.mjs",
     "fake-api": "PYTHONPATH=../.. ${CORPUS_PY:-<repo>/.venv/bin/python} dev/fake_api.py"

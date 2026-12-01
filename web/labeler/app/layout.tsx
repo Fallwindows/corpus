@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { AppProvider } from "@/components/AppProvider";
-import { Toasts, TopBar } from "@/components/Chrome";
+import { DemoBanner, Toasts, TopBar } from "@/components/Chrome";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -24,6 +24,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en">
       <body>
         <AppProvider>
+          <DemoBanner />
           <TopBar />
           <main className="main" id="main">{children}</main>
           <Toasts />

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-const FAKE = "http://127.0.0.1:16814";
+// Python fake in proxy mode; in demo mode (E2E_DEMO=1) the dev routes live on the app itself under /api.
+const FAKE = process.env.E2E_DEMO === "1" ? "http://127.0.0.1:16822/api" : "http://127.0.0.1:16814";
 
 test.beforeEach(async ({ request }) => {
   await request.post(`${FAKE}/__dev/reset`);

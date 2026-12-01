@@ -10,6 +10,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body>
+        {process.env.NEXT_PUBLIC_DEMO_MODE === "1" && (
+          <div className="demo-banner" role="note" data-testid="demo-banner">
+            Demo data — not connected to a real backend
+          </div>
+        )}
         <I18nProvider>
           <Shell>{children}</Shell>
         </I18nProvider>

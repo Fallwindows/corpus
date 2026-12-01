@@ -155,3 +155,8 @@ a.tile:hover { border-color: var(--accent); background: #fff; }
   .add-form input { min-width: 14rem; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+.demo-banner {
+  background: #fff4cc; color: #5c4300; border-bottom: 1px solid #e6cf7a;
+  text-align: center; font-size: .8rem; padding: .25rem 1rem;
+}

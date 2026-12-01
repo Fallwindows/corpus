@@ -32,6 +32,16 @@ export function SyncBadge() {
   );
 }
 
+/** Shown only in demo mode (no CORPUS_API_URL at build time): data comes from an in-memory fake. */
+export function DemoBanner() {
+  if (!process.env.NEXT_PUBLIC_DEMO_MODE) return null;
+  return (
+    <div className={s.demo} data-testid="demo-banner">
+      Demo data — not connected to a real backend
+    </div>
+  );
+}
+
 export function TopBar() {
   const { lang, setLang, t, workerId } = useApp();
   return (

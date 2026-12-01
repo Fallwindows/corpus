@@ -50,3 +50,7 @@
 .timer strong { font-size: 1.15rem; }
 .timerWarn { background: #fff1cc; border-color: #e0a800; color: #5a3d00; }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.demo {
+  padding: 4px 16px; text-align: center; font-size: .8rem; font-weight: 700;
+  background: #f5c542; color: #3a2a00;
+}

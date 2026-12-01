@@ -7,10 +7,10 @@
     "build": "nice -n 5 next build",
     "start": "next start -H 127.0.0.1 -p 16812",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src e2e scripts",
+    "lint": "eslint src e2e",
     "test": "vitest run",
     "e2e": "playwright test",
-    "screenshots": "node scripts/screenshots.mjs"
+    "e2e:demo": "E2E_DEMO=1 playwright test"
   },
   "dependencies": {
     "next": "15.5.29",

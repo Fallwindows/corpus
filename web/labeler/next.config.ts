@@ -1,17 +1,24 @@
 import type { NextConfig } from "next";
 
 /**
- * /api/* is proxied to the Corpus API so the browser never makes cross-origin API calls.
- * CORPUS_API_URL is read when the server starts (dev) / when `next build` runs (rewrites are
- * compiled into the routes manifest) — set it for both. Default: the dev fake API on 16810.
+ * Two modes, chosen at BUILD time by CORPUS_API_URL (rewrites are compiled into the routes manifest):
+ *  - CORPUS_API_URL set   -> /api/* is proxied to that Corpus API, so the browser never makes cross-origin
+ *                            calls. (dev/run-e2e.sh sets it to the Python fake on 127.0.0.1:16810.)
+ *  - CORPUS_API_URL unset -> DEMO MODE: no rewrite; app/api/[...path]/route.ts serves an in-memory fake
+ *                            API (lib/demo/fakeApi.ts) so the site runs on Vercel with no backend.
+ * afterFiles rewrites are checked before dynamic routes, so in proxy mode the rewrite wins; the route
+ * handler additionally 404s when CORPUS_API_URL is set.
  */
-const API = (process.env.CORPUS_API_URL || "http://127.0.0.1:16810").replace(/\/+$/, "");
+const RAW_API = (process.env.CORPUS_API_URL || "").trim().replace(/\/+$/, "");
+const DEMO = !RAW_API;
 
 const config: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // Inlined into the client bundle: drives the "Demo data" banner.
+  env: { NEXT_PUBLIC_DEMO_MODE: DEMO ? "1" : "" },
   async rewrites() {
-    return [{ source: "/api/:path*", destination: `${API}/:path*` }];
+    return DEMO ? [] : [{ source: "/api/:path*", destination: `${RAW_API}/:path*` }];
   },
   async headers() {
     return [
