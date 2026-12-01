@@ -27,10 +27,10 @@ export function placeholderDataUrl(W: number, H: number, label: string): string 
   for (let y = step; y < H; y += step) lines.push(`<line x1="0" y1="${y}" x2="${W}" y2="${y}"/>`);
   const fs = Math.round(Math.min(W, H) / 18);
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`
-    + `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d9d4c7"/><stop offset="1" stop-color="#b9c4a8"/></linearGradient></defs>`
-    + `<rect width="${W}" height="${H}" fill="url(#g)"/><g stroke="#8a8f7a" stroke-opacity=".35" stroke-width="1">${lines.join("")}</g>`
-    + `<text x="50%" y="50%" text-anchor="middle" dominant-baseline="middle" font-family="system-ui,sans-serif" font-size="${fs}" fill="#4a4f3e">${escapeXml(label)}</text>`
-    + `<text x="50%" y="${50 + 100 / 18 * 1.6}%" text-anchor="middle" font-family="system-ui,sans-serif" font-size="${Math.round(fs * 0.6)}" fill="#4a4f3e">${W} × ${H}</text></svg>`;
+    + `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#EEF1FC"/><stop offset="1" stop-color="#D3D9F2"/></linearGradient></defs>`
+    + `<rect width="${W}" height="${H}" fill="url(#g)"/><g stroke="#3048C6" stroke-opacity=".12" stroke-width="1">${lines.join("")}</g>`
+    + `<text x="50%" y="50%" text-anchor="middle" dominant-baseline="middle" font-family="system-ui,sans-serif" font-size="${fs}" fill="#3A4370">${escapeXml(label)}</text>`
+    + `<text x="50%" y="${50 + 100 / 18 * 1.6}%" text-anchor="middle" font-family="system-ui,sans-serif" font-size="${Math.round(fs * 0.6)}" fill="#3A4370">${W} × ${H}</text></svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 

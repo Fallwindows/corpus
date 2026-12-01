@@ -1,15 +1,22 @@
 /**
- * Captures every main screen at 375 px (phone) and 1280 px (desktop) into docs/screenshots/.
+ * Captures every main screen at 375 px (phone) and 1280 px (desktop) into docs/screenshots/ui-pass/.
  * Run with SCREENSHOTS=1 (skipped otherwise so the normal e2e run stays fast).
  */
-import { expect, test } from "@playwright/test";
-import { drawBox, FAKE_API, resetApi, signIn, W } from "./helpers";
+import { expect, test, type Page } from "@playwright/test";
+import { centerCanvas, drawBox, FAKE_API, resetApi, signIn, W } from "./helpers";
 
-const OUT = "docs/screenshots";
+const OUT = "docs/screenshots/ui-pass";
 const SIZES = [
   { name: "375", width: 375, height: 812 },
   { name: "1280", width: 1280, height: 860 },
 ];
+
+/** Full-page shot from the top, with no stray text selection (sticky bars otherwise land mid-page). */
+async function shot(page: Page, path: string, fullPage = true) {
+  await page.evaluate(() => { window.getSelection()?.removeAllRanges(); window.scrollTo(0, 0); });
+  await page.waitForTimeout(100);
+  await page.screenshot({ path, fullPage });
+}
 
 test.skip(!process.env.SCREENSHOTS, "set SCREENSHOTS=1 to capture screenshots");
 
@@ -23,16 +30,78 @@ for (const size of SIZES) {
       await page.goto("/signin");
       await page.evaluate(() => localStorage.setItem("corpus.lang", "en"));
       await page.reload();
-      await page.screenshot({ path: `${OUT}/signin-${size.name}.png`, fullPage: size.width > 400 });
+      await page.screenshot({ path: `${OUT}/signin-${size.name}.png`, fullPage: true });
+      // focus + invalid input states
+      await page.getByTestId("worker-input").fill("not-a-uuid");
+      await page.getByTestId("worker-input").blur();
+      await page.getByTestId("demo-username").or(page.getByTestId("worker-input")).first().focus();
+      await page.getByTestId("worker-input").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${OUT}/signin-fields-${size.name}.png` });
+      await page.getByTestId("worker-input").fill("");
+      if (process.env.DEMO_E2E_USER) {
+        await page.getByTestId("demo-signin").click();
+        await expect(page.locator(".banner-error[role=alert]")).toBeVisible();
+        await page.screenshot({ path: `${OUT}/signin-error-${size.name}.png` });
+      }
 
-      for (const st of ["trial", "standard", "reviewer", "probation", "flagged", "cut_off"] as const) {
+      for (const st of ["trial", "standard", "reviewer", "probation", "flagged", "cut_off", "trial_failed"] as const) {
         await signIn(page, W[st]);
         await expect(page.getByTestId("status-card")).toBeVisible();
-        await page.screenshot({ path: `${OUT}/home-${st}-${size.name}.png`, fullPage: size.width > 400 });
+        await page.screenshot({ path: `${OUT}/home-${st}-${size.name}.png`, fullPage: true });
       }
       await signIn(page, W.trial, "es");
       await expect(page.getByTestId("status-card")).toBeVisible();
-      await page.screenshot({ path: `${OUT}/home-trial-es-${size.name}.png`, fullPage: size.width > 400 });
+      await page.screenshot({ path: `${OUT}/home-trial-es-${size.name}.png`, fullPage: true });
+
+      // home: status request fails (offline / weak signal)
+      await signIn(page, W.standard);
+      await page.route("**/api/**", (r) => r.abort("internetdisconnected"));
+      await page.reload();
+      await expect(page.locator(".banner-error[role=alert]")).toBeVisible();
+      await page.screenshot({ path: `${OUT}/home-offline-${size.name}.png`, fullPage: true });
+      await page.unroute("**/api/**");
+    });
+
+    test("onboarding", async ({ page }) => {
+      for (const lang of ["en", "es"] as const) {
+        await signIn(page, W.standard, lang);
+        await page.getByTestId("onboarding-start").click();
+        await page.waitForURL("**/onboarding");
+        for (let n = 1; n <= 6; n++) {
+          await expect(page.getByTestId("onboarding")).toHaveAttribute("data-step", String(n));
+          if (n === 2) {
+            await page.waitForTimeout(300);
+            await centerCanvas(page);
+            const c = (await page.getByTestId("practice-canvas").boundingBox())!;
+            await page.mouse.move(c.x + c.width * 0.09, c.y + c.height * 0.14);
+            await page.mouse.down();
+            await page.mouse.move(c.x + c.width * 0.4, c.y + c.height * 0.72, { steps: 6 });
+            await page.mouse.up();
+            await page.getByTestId("practice-class-calf").click();
+            await centerCanvas(page);
+            const c2 = (await page.getByTestId("practice-canvas").boundingBox())!;
+            await page.mouse.move(c2.x + c2.width * 0.36, c2.y + c2.height * 0.26);
+            await page.mouse.down();
+            await page.mouse.move(c2.x + c2.width * 0.54, c2.y + c2.height * 0.74, { steps: 6 });
+            await page.mouse.up();
+          }
+          if (lang === "en" || n === 1 || n === 3) {
+            const name = `${OUT}/onboarding-${n}${lang === "es" ? "-es" : ""}-${size.name}`;
+            // Phone: what fits on screen, plus the bottom of the step (full-page shots misplace the sticky Back/Next bar).
+            await shot(page, `${name}.png`, size.width > 400);
+            if (size.width <= 400) {
+              await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+              await page.waitForTimeout(100);
+              await page.screenshot({ path: `${name}-scrolled.png` });
+            }
+          }
+          if (n < 6) await page.getByTestId("onboarding-next").click();
+        }
+        await page.getByTestId("onboarding-finish").click();
+        await expect(page.getByTestId("onboarding-completed")).toBeVisible();
+        await expect(page.getByTestId("status-card")).toBeVisible();
+        if (lang === "en") await page.screenshot({ path: `${OUT}/home-onboarded-${size.name}.png`, fullPage: true });
+      }
     });
 
     test("label task, placeholder, video, empty, error", async ({ page, request }) => {
@@ -113,7 +182,7 @@ for (const size of SIZES) {
       await page.waitForTimeout(300);
       await page.screenshot({ path: `${OUT}/review-${size.name}.png`, fullPage: size.width > 400 });
       await page.getByTestId("reject").click();
-      await page.screenshot({ path: `${OUT}/review-reject-reason-${size.name}.png`, fullPage: size.width > 400 });
+      await shot(page, `${OUT}/review-reject-reason-${size.name}.png`, size.width > 400);
     });
   });
 }

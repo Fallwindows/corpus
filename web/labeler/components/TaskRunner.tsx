@@ -205,10 +205,10 @@ export function TaskRunner({ role }: { role: Role }) {
   if (phase.p === "empty") {
     return (
       <div className={`card stack ${s.center}`} data-testid="empty">
-        <svg width="72" height="72" viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="34" fill="var(--accent-soft)" /><path d="M22 38l9 9 19-21" stroke="var(--accent)" strokeWidth="6" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
-        <h1>{t("noWorkTitle")}</h1>
+        <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="32" fill="var(--tint)" /><path d="M20 33l8 8 16-18" stroke="var(--blue)" strokeWidth="4" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        <h1 className={s.stateTitle}>{t("noWorkTitle")}</h1>
         <p className="muted">{t("noWorkBody")}</p>
-        <div className="row" style={{ justifyContent: "center" }}>
+        <div className={s.actions}>
           <button type="button" className="btn" onClick={() => void next()}>{t("checkAgain")}</button>
           <Link href="/home" className="btn btn-ghost">{t("back")}</Link>
         </div>
@@ -218,9 +218,10 @@ export function TaskRunner({ role }: { role: Role }) {
   if (phase.p === "error") {
     return (
       <div className={`card stack ${s.center}`} role="alert" data-testid="error">
-        <h1>{t(phase.msg)}</h1>
+        <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="32" fill="var(--danger-tint)" /><path d="M32 19v17" stroke="var(--danger)" strokeWidth="4" strokeLinecap="round" /><circle cx="32" cy="45" r="2.6" fill="var(--danger)" /></svg>
+        <h1 className={s.stateTitle}>{t(phase.msg)}</h1>
         {phase.code && <p className="small muted mono">{t("errorCode")}: {phase.code}</p>}
-        <div className="row" style={{ justifyContent: "center" }}>
+        <div className={s.actions}>
           {phase.msg !== "notAllowed" && <button type="button" className="btn" onClick={() => void next()}>{t("tryAgain")}</button>}
           <Link href="/home" className="btn btn-ghost">{t("back")}</Link>
         </div>
@@ -244,12 +245,12 @@ export function TaskRunner({ role }: { role: Role }) {
         <div className="banner banner-warn" role="alert" data-testid="lease-warning">{t("leaseWarning")}</div>
       )}
       {expired && (
-        <div className="banner banner-error row spread" role="alert" data-testid="expired">
+        <div className={`banner banner-error ${s.expired}`} role="alert" data-testid="expired">
           <span>{t("leaseExpired")}</span>
           <button type="button" className="btn" onClick={() => void next()}>{t("next")}</button>
         </div>
       )}
-      {isReview && <p className="muted">{t("reviewHelp")}</p>}
+      {isReview && <p className={`muted ${s.help}`}>{t("reviewHelp")}</p>}
 
       <div className={s.body}>
         <div className={s.workspace}>
@@ -269,15 +270,18 @@ export function TaskRunner({ role }: { role: Role }) {
             <ui.Editor key={lease.task_ref} asset={lease.asset} workerId={workerId} draft={draft as never} onChange={onDraft} onMediaStatus={setMedia}
               onSubmitShortcut={() => void submitLabel()} disabled={expired || !!busy} />
           )}
-          <p className="small muted">{t("mediaProtected")}</p>
+          <p className={s.protected}>
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="7" width="10" height="7" rx="1.5" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" /></svg>
+            {t("mediaProtected")}
+          </p>
         </div>
 
         {isReview && ui && canLabelMedia && !expired && (
           <div className={`card stack ${s.side}`}>
             <label className="field" htmlFor="reason">{t("reason")}</label>
-            <div className="row" style={{ gap: 6 }}>
+            <div className={s.reasons}>
               {REASONS.map((k) => (
-                <button key={k} type="button" className="btn btn-ghost" style={{ minHeight: 40 }}
+                <button key={k} type="button" className={`btn btn-ghost ${s.reasonChip}`}
                   onClick={() => { setReason((r) => (r ? `${r}; ${t(k)}` : t(k))); setReasonErr(false); }}>
                   {t(k)}
                 </button>

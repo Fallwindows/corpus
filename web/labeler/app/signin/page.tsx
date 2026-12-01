@@ -5,6 +5,7 @@ import { useState } from "react";
 import { DEFAULT_PROJECT, useApp } from "@/components/AppProvider";
 import { newIdempotencyKey } from "@/lib/outbox";
 import { UUID_RE } from "@/lib/storage";
+import s from "./signin.module.css";
 
 /** Workers seeded by web/labeler/dev/fake_api.py (dev convenience only). */
 const DEV_WORKERS: [string, string][] = [
@@ -51,12 +52,16 @@ export default function SignIn() {
     router.push("/home");
   };
 
+  const DevTitle = DEMO ? "h2" : "h1";
+
   return (
-    <div className="stack" style={{ maxWidth: 560, margin: "0 auto" }}>
+    <div className={`stack ${s.page}`}>
       {DEMO && (
-        <form className="card stack" data-testid="demo-login" onSubmit={(e) => { e.preventDefault(); void demoLogin(); }}>
-          <h1>{t("demoSignInTitle")}</h1>
-          <p className="muted small">{t("demoSignInNote")}</p>
+        <form className={`card stack ${s.demoCard}`} data-testid="demo-login" onSubmit={(e) => { e.preventDefault(); void demoLogin(); }}>
+          <div className={s.head}>
+            <h1>{t("demoSignInTitle")}</h1>
+            <p className="muted">{t("demoSignInNote")}</p>
+          </div>
           <label className="field">
             {t("username")}
             <input id="demo-username" name="username" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false}
@@ -67,51 +72,57 @@ export default function SignIn() {
             <input id="demo-password" name="password" type="password" autoComplete="current-password"
               value={pass} onChange={(e) => setPass(e.target.value)} data-testid="demo-password" />
           </label>
-          {loginError && <p className="error small" role="alert">{loginError}</p>}
+          {loginError && <p className="banner banner-error small" role="alert">{loginError}</p>}
           <button type="submit" className="btn btn-big" disabled={busy} data-testid="demo-signin">{t("signIn")}</button>
         </form>
       )}
-      <div className="banner banner-warn" role="note">
-        <strong>{t("devOnly")}</strong> — {t("devSignInNote")}
-      </div>
-      <h1>{t("devSignInTitle")}</h1>
-      <p className="muted">{t("tagline")}</p>
-      <form className="card stack" onSubmit={(e) => { e.preventDefault(); setTouched(true); if (valid && projectValid) go(id); }}>
-        <label className="field">
-          {t("workerId")}
-          <input type="text" inputMode="text" autoComplete="off" autoCapitalize="none" spellCheck={false}
-            value={id} onChange={(e) => setId(e.target.value)} onBlur={() => setTouched(true)}
-            aria-invalid={touched && !valid} aria-describedby="wid-help" name="worker" data-testid="worker-input" />
-          <span id="wid-help" className={touched && !valid ? "error small" : "muted small"}>
-            {touched && !valid ? t("invalidUuid") : t("workerIdHelp")}
-          </span>
-        </label>
-        <button type="button" className="btn btn-ghost" onClick={() => { setId(newIdempotencyKey()); setTouched(false); }}>
-          {t("generate")}
-        </button>
-        <details>
-          <summary className="small muted" style={{ cursor: "pointer", minHeight: 32 }}>{t("projectId")}</summary>
-          <label className="field" style={{ marginTop: 8 }}>
-            <span className="sr-only">{t("projectId")}</span>
-            <input type="text" value={project} onChange={(e) => setProject(e.target.value)} spellCheck={false}
-              aria-invalid={!projectValid} />
-          </label>
-        </details>
-        <button type="submit" className="btn btn-big" data-testid="signin">{t("signIn")}</button>
-      </form>
 
-      {SHOW_DEV_WORKERS && (
-        <section className="card stack" aria-labelledby="seeded">
-          <h2 id="seeded" style={{ fontSize: "1rem" }}>{t(DEMO ? "otherTestWorkers" : "seededWorkers")}</h2>
-          <div className="row">
-            {DEV_WORKERS.map(([w, st]) => (
-              <button key={w} type="button" className="btn btn-ghost" onClick={() => go(w)} data-testid={`dev-${st}`}>
-                {t(`status_${st}` as Parameters<typeof t>[0])}
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
+      <section className={`stack ${s.dev}`} aria-labelledby="dev-title">
+        {DEMO && <p className="eyebrow">{t("devSection")}</p>}
+        <div className={s.head}>
+          <DevTitle id="dev-title" className={DEMO ? s.devTitle : undefined}>{t("devSignInTitle")}</DevTitle>
+          <p className="muted">{t("tagline")}</p>
+        </div>
+        <div className={`banner banner-warn ${s.devNote}`} role="note">
+          <strong className={s.devBadge}>{t("devOnly")}</strong> {t("devSignInNote")}
+        </div>
+        <form className="card stack" onSubmit={(e) => { e.preventDefault(); setTouched(true); if (valid && projectValid) go(id); }}>
+          <label className="field">
+            {t("workerId")}
+            <input type="text" inputMode="text" autoComplete="off" autoCapitalize="none" spellCheck={false}
+              value={id} onChange={(e) => setId(e.target.value)} onBlur={() => setTouched(true)}
+              aria-invalid={touched && !valid} aria-describedby="wid-help" name="worker" data-testid="worker-input" />
+            <span id="wid-help" className={touched && !valid ? "error small" : "muted small"}>
+              {touched && !valid ? t("invalidUuid") : t("workerIdHelp")}
+            </span>
+          </label>
+          <button type="button" className="btn btn-ghost" onClick={() => { setId(newIdempotencyKey()); setTouched(false); }}>
+            {t("generate")}
+          </button>
+          <details className={s.details}>
+            <summary className={s.summary}>{t("projectId")}</summary>
+            <label className="field" style={{ marginTop: 8 }}>
+              <span className="sr-only">{t("projectId")}</span>
+              <input type="text" value={project} onChange={(e) => setProject(e.target.value)} spellCheck={false}
+                aria-invalid={!projectValid} />
+            </label>
+          </details>
+          <button type="submit" className={DEMO ? "btn btn-big btn-ghost" : "btn btn-big"} data-testid="signin">{t("signIn")}</button>
+        </form>
+
+        {SHOW_DEV_WORKERS && (
+          <section className="card stack" aria-labelledby="seeded">
+            <h3 id="seeded" className={s.seededTitle}>{t(DEMO ? "otherTestWorkers" : "seededWorkers")}</h3>
+            <div className={s.workers}>
+              {DEV_WORKERS.map(([w, st]) => (
+                <button key={w} type="button" className="btn btn-ghost" onClick={() => go(w)} data-testid={`dev-${st}`}>
+                  {t(`status_${st}` as Parameters<typeof t>[0])}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+      </section>
     </div>
   );
 }

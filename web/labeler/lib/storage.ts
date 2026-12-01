@@ -16,6 +16,8 @@ export const KEYS = {
   project: "corpus.projectId",
   lang: "corpus.lang",
   held: (worker: string, role: Role) => `corpus.held.${worker}.${role}`,
+  /** ISO time the worker finished the onboarding flow on this device. */
+  onboarded: (worker: string) => `corpus.onboarded.${worker}`,
 };
 
 /** The task currently open on this device, plus the unsent draft, so a reload resumes it. */

@@ -5,7 +5,7 @@
  * - navigations: network-first, falling back to the cached page so the app opens offline
  */
 const VERSION = "corpus-shell-v2";
-const SHELL = ["/", "/home", "/signin", "/label", "/review", "/manifest.webmanifest", "/icon.svg", "/icon-192.png"];
+const SHELL = ["/", "/home", "/signin", "/label", "/review", "/onboarding", "/manifest.webmanifest", "/icon.svg", "/icon-192.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

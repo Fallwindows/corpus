@@ -1,0 +1,21 @@
+.page { max-width: 520px; margin: 0 auto; gap: 24px; }
+.head { display: flex; flex-direction: column; gap: 6px; }
+.demoCard { gap: 18px; padding: 24px 20px; }
+@media (min-width: 560px) { .demoCard { padding: 32px; } }
+.dev { gap: 14px; padding-top: 8px; }
+.demoCard + .dev { border-top: 1px solid var(--border); padding-top: 24px; }
+.devTitle { font-size: 1.2rem; }
+.devNote { font-weight: 400; font-size: .9rem; }
+.devBadge {
+  display: inline-block; margin-right: 6px; padding: 0 8px; border-radius: 999px;
+  background: var(--warn-ink); color: var(--white); font-size: .72rem; font-weight: 600; letter-spacing: .05em;
+}
+.details { border-top: 1px solid var(--border); padding-top: 4px; }
+.summary {
+  display: flex; align-items: center; min-height: 44px; cursor: pointer;
+  color: var(--secondary); font-size: .9rem; font-weight: 500;
+}
+.summary:hover { color: var(--ink); }
+.seededTitle { margin: 0; font-size: 1rem; }
+.workers { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.workers :global(.btn) { padding: 0 12px; }

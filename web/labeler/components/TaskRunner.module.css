@@ -1,12 +1,19 @@
-.wrap { gap: 12px; }
-.center { text-align: center; align-items: center; padding: 32px 16px; max-width: 560px; margin: 24px auto; }
+.wrap { gap: 14px; }
+.center { text-align: center; align-items: center; padding: 40px 20px; max-width: 520px; margin: 24px auto; gap: 14px; }
+.stateTitle { font-size: 1.4rem; }
+.actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 6px; }
 .head { align-items: center; }
-.body { display: flex; flex-direction: column; gap: 14px; }
-.workspace { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.side { align-self: stretch; }
-@media (min-width: 900px) { .side { align-self: start; position: sticky; top: 72px; } }
+.help { margin-top: -4px; }
+.expired { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.body { display: flex; flex-direction: column; gap: 16px; }
+.workspace { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.protected { display: inline-flex; align-items: center; gap: 6px; justify-content: center; font-size: .8rem; color: var(--secondary); }
+.side { align-self: stretch; gap: 12px; }
+.reasons { display: flex; flex-wrap: wrap; gap: 8px; }
+.reasonChip { font-size: .9rem; padding: 0 14px; }
+@media (min-width: 900px) { .side { align-self: start; position: sticky; top: 80px; } }
 
 @media (min-width: 900px) {
-  .body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; align-items: start; }
+  .body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
   .body:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
 }

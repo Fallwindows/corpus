@@ -36,3 +36,9 @@ export async function drawBox(page: Page, from: [number, number], to: [number, n
   await page.mouse.move(b.x + b.width * to[0], b.y + b.height * to[1], { steps: 4 });
   await page.mouse.up();
 }
+
+/** Scroll the onboarding practice photo to the middle of the screen (clear of the sticky bars). */
+export async function centerCanvas(page: Page) {
+  await page.getByTestId("practice-canvas").evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await page.waitForTimeout(100);
+}

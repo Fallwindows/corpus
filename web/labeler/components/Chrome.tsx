@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import logo from "@/public/site/brand/corpus.svg";
 import { useApp } from "./AppProvider";
 import s from "./Chrome.module.css";
 
@@ -34,10 +35,12 @@ export function SyncBadge() {
 
 /** Shown only in demo mode (no CORPUS_API_URL at build time): data comes from an in-memory fake. */
 export function DemoBanner() {
+  const { t } = useApp();
   if (!process.env.NEXT_PUBLIC_DEMO_MODE) return null;
   return (
     <div className={s.demo} data-testid="demo-banner">
-      Demo data — not connected to a real backend
+      <span className={s.demoTag}>{t("demoTag")}</span>
+      <span>{t("demoBanner")}</span>
     </div>
   );
 }
@@ -47,8 +50,9 @@ export function TopBar() {
   return (
     <header className={s.bar}>
       <Link href={workerId ? "/home" : "/signin"} className={s.brand} aria-label="Corpus — home">
-        <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2f6b3a" /><path d="M8 22V10h6M18 22V10h6" stroke="#f3e7b5" strokeWidth="3" fill="none" strokeLinecap="round" /></svg>
-        <span>Corpus</span>
+        {/* Static import: served from /_next/static, so the service worker keeps it for offline use. */}
+        {/* eslint-disable-next-line @next/next/no-img-element -- tiny SVG, no optimizer needed */}
+        <img src={logo.src} width={117} height={26} alt="" className={s.logo} />
       </Link>
       <div className={s.right}>
         <SyncBadge />
@@ -62,13 +66,15 @@ export function TopBar() {
 }
 
 export function Toasts() {
-  const { toasts, dismiss } = useApp();
+  const { toasts, dismiss, t } = useApp();
   return (
     <div className={s.toasts} aria-live="polite" role="status">
       {toasts.map((x) => (
         <div key={x.id} className={`${s.toast} ${s[x.kind]}`}>
           <span>{x.text}</span>
-          <button type="button" onClick={() => dismiss(x.id)} aria-label="Dismiss" className={s.x}>✕</button>
+          <button type="button" onClick={() => dismiss(x.id)} aria-label={t("dismiss")} className={s.x}>
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" /></svg>
+          </button>
         </div>
       ))}
     </div>
@@ -98,7 +104,7 @@ export function LeaseTimer({ expiresAt, offsetMs, onExpire, onWarn }: {
   useEffect(() => { onWarn?.(warn && sec > 0); }, [warn, sec, onWarn]);
   return (
     <div className={`${s.timer} ${warn ? s.timerWarn : ""}`} data-testid="lease-timer">
-      <span className="small">{t("timeLeft")}</span>
+      <span className={s.timerLabel}>{t("timeLeft")}</span>
       <strong role="timer" aria-live="off">{mm}:{ss}</strong>
     </div>
   );

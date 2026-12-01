@@ -1,8 +1,8 @@
 .frame {
   position: relative;
   margin: 0 auto;
-  background: #1d1f1a;
-  border-radius: 10px;
+  background: #111;
+  border-radius: 14px;
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
@@ -30,7 +30,7 @@ video.media {
 .failed {
   position: absolute; inset: 0; z-index: 4;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
-  padding: 16px; text-align: center; background: rgba(20, 22, 18, .72); color: #fff; font-weight: 600;
+  padding: 20px; text-align: center; background: rgb(17 17 17 / .78); color: #fff; font-weight: 500; line-height: 1.45;
 }
 
 .watermark {

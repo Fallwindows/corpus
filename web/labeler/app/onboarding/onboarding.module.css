@@ -1,0 +1,72 @@
+.page { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+
+.top { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "step exit" "dots dots"; align-items: center; gap: 6px 12px; }
+.stepOf { grid-area: step; font-size: .85rem; font-weight: 500; color: var(--secondary); }
+.exit {
+  grid-area: exit; display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; margin-right: -8px;
+  border-radius: 999px; color: var(--secondary); font-size: .9rem; font-weight: 500; text-decoration: none;
+}
+.exit:hover { color: var(--ink); background: var(--white); }
+.dots { grid-area: dots; display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.dot { flex: 1; height: 6px; border-radius: 999px; background: #DCDCDC; transition: background var(--motion); }
+.dotDone { background: #9AA8E6; }
+.dotOn { background: var(--blue); }
+
+.card { display: flex; flex-direction: column; gap: 16px; padding: 24px 20px; }
+@media (min-width: 560px) { .card { padding: 32px; } }
+.icon {
+  display: inline-grid; place-items: center; width: 52px; height: 52px; border-radius: 16px;
+  background: var(--tint); color: var(--blue);
+}
+.iconDone { background: var(--ok-tint); color: var(--ok); }
+.title { font-size: 1.75rem; letter-spacing: -.035em; }
+.title:focus { outline: none; }
+.title:focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; }
+.lead { font-size: 1.05rem; color: #333; line-height: 1.55; }
+.note { color: var(--secondary); font-size: .95rem; }
+
+.bullets { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.bullets li { position: relative; padding-left: 30px; line-height: 1.5; color: #222; }
+.bullets li::before {
+  content: ""; position: absolute; left: 0; top: .2em; width: 20px; height: 20px; border-radius: 999px;
+  background: var(--tint) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6 10.3l2.6 2.6L14 7.4' fill='none' stroke='%233048C6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 20px no-repeat;
+}
+
+.steps { list-style: none; counter-reset: s; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.steps li { counter-increment: s; position: relative; padding-left: 38px; min-height: 26px; line-height: 1.5; color: #222; }
+.steps li::before {
+  content: counter(s); position: absolute; left: 0; top: 0; width: 26px; height: 26px; border-radius: 999px;
+  display: grid; place-items: center; background: var(--blue); color: var(--white); font-size: .85rem; font-weight: 600;
+}
+
+.points { margin: 0; display: grid; gap: 10px; }
+.point { background: var(--surface); border-radius: var(--radius-sm); padding: 14px 16px; }
+.point dt { font-weight: 600; margin-bottom: 2px; }
+.point dd { margin: 0; color: #333; line-height: 1.5; }
+
+.practice { user-select: none; -webkit-user-select: none; display: flex; flex-direction: column; gap: 12px; margin-top: 4px; padding-top: 18px; border-top: 1px solid var(--border); }
+.practiceHead { display: flex; flex-direction: column; gap: 2px; }
+.practiceTitle { font-size: 1.1rem; }
+.practiceTag { font-size: .85rem; color: var(--secondary); }
+.photo {
+  position: relative; width: 100%; border-radius: 14px; overflow: hidden; background: #111;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.photoImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; -webkit-user-drag: none; }
+.practiceFoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.practiceFoot p { flex: 1 1 200px; font-size: .92rem; }
+.good { color: var(--ok); font-weight: 500; }
+
+.nav {
+  position: sticky; bottom: 0; z-index: 10;
+  display: flex; justify-content: space-between; gap: 10px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); margin: 0 -16px;
+  background: rgb(255 255 255 / .96); border-top: 1px solid var(--border);
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+.nav > :global(.btn) { flex: 1; min-height: 52px; }
+.nav > span + :global(.btn) { margin-left: auto; }
+@media (min-width: 900px) {
+  .nav { position: static; margin: 0; padding: 0; border: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .nav > :global(.btn) { flex: 0 0 auto; min-width: 160px; }
+}
