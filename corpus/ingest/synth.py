@@ -18,7 +18,7 @@ from corpus.ingest.aws import Names, client
 from corpus.ingest.media import FFMPEG
 
 N_CLIPS = 3
-GOLD_ANSWER = {"label": "cow"}
+GOLD_ANSWER = {"cls": "cow"}          # a valid classify@1 payload (gold is validated at ingest)
 
 
 def make_image(i: int, seed: int = 0) -> bytes:

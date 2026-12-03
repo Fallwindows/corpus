@@ -1,0 +1,21 @@
+.examples { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
+.card { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px; background: var(--white); }
+.cardTitle { display: flex; align-items: center; gap: 8px; font-size: 1.05rem; margin: 0 0 8px; }
+.swatch { width: 16px; height: 16px; border-radius: 4px; border: 1px solid rgb(0 0 0 / .35); flex: none; }
+.fig { margin: 0 0 10px; }
+.fig:last-child { margin-bottom: 0; }
+.cap { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; font-size: .95rem; margin-bottom: 6px; padding: 2px 10px 2px 6px; border-radius: 999px; }
+.yes { color: var(--ok); background: var(--ok-tint); }
+.no { color: var(--danger); background: var(--danger-tint); }
+.row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; background: var(--surface); user-select: none; -webkit-user-drag: none; }
+/* solid frame = "yes", dashed frame = "no" (shape as well as color) */
+.imgYes { border: 3px solid var(--ok); }
+.imgNo { border: 3px dashed var(--danger); }
+.classList { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+.classList li { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; font-weight: 550; }
+.md { line-height: 1.55; font-size: 1rem; }
+.md p, .md ul, .md ol { margin: 0 0 10px; }
+.md ul, .md ol { padding-left: 22px; }
+.md h3, .md h4, .md h5 { margin: 14px 0 6px; font-size: 1.05rem; }
+.md code { font-family: ui-monospace, monospace; background: var(--surface); padding: 0 4px; border-radius: 4px; }

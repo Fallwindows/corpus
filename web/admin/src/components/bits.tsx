@@ -51,11 +51,32 @@ export function PageHead({ title, children }: { title: string; children?: ReactN
   );
 }
 
-export function Loading() {
+/** Skeleton placeholder: `lines` grey bars (shimmer). Announced once as "Loading" for screen readers. */
+export function Skeleton({ lines = 3, label }: { lines?: number; label?: string }) {
   const { t } = useI18n();
   return (
-    <p role="status" className="muted">
-      {t("common.loading")}
-    </p>
+    <div role="status" aria-busy="true" className="skel" data-testid="skeleton">
+      <span className="sr-only">{label ?? t("common.loading")}</span>
+      {Array.from({ length: lines }, (_, i) => (
+        <span key={i} className="skel-line" style={{ width: `${92 - ((i * 17) % 40)}%` }} aria-hidden="true" />
+      ))}
+    </div>
   );
+}
+
+/** Skeleton for a table: a header bar and `rows` row bars. */
+export function TableSkeleton({ rows = 6 }: { rows?: number }) {
+  const { t } = useI18n();
+  return (
+    <div role="status" aria-busy="true" className="skel skel-table" data-testid="skeleton">
+      <span className="sr-only">{t("common.loading")}</span>
+      <span className="skel-line head" aria-hidden="true" />
+      {Array.from({ length: rows }, (_, i) => <span key={i} className="skel-line row" aria-hidden="true" />)}
+    </div>
+  );
+}
+
+/** Kept for existing pages: now a skeleton instead of plain text. */
+export function Loading() {
+  return <Skeleton lines={3} />;
 }

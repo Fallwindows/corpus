@@ -16,14 +16,43 @@ export async function resetApi(request: APIRequestContext) {
   if (!r.ok()) throw new Error(`fake API reset failed: ${r.status()}`);
 }
 
-/** Sign in through the dev sign-in form (the real UI path). */
-export async function signIn(page: Page, workerId: string, lang: "en" | "es" = "en") {
+/** The demo projects (lib/demo/fakeApi.ts): bbox "Pasture counts" and classify@2 "Herd health tags". */
+export const PROJECTS = {
+  bbox: "00000000-0000-4000-8000-000000000001",
+  tags: "00000000-0000-4000-8000-000000000002",
+  single: "00000000-0000-4000-8000-000000000003",
+};
+
+/**
+ * Sign in through the dev sign-in form (the real UI path). By default the project instructions are
+ * marked as already seen, so the auto-opening drawer does not cover the task; pass
+ * `{ instructions: "fresh" }` to see the first-task behaviour.
+ */
+export async function signIn(page: Page, workerId: string, lang: "en" | "es" = "en",
+  opts: { instructions?: "seen" | "fresh"; project?: string } = {}) {
   await page.goto("/signin");
-  await page.evaluate((l) => localStorage.setItem("corpus.lang", l), lang);
+  await page.evaluate(({ l, w, seen, projects, project }) => {
+    localStorage.setItem("corpus.lang", l);
+    for (const p of projects) {
+      const k = `corpus.instructions.${w}.${p}.v1`;
+      if (seen) localStorage.setItem(k, "seen"); else localStorage.removeItem(k);
+    }
+    if (project) localStorage.setItem("corpus.projectId", project);
+  }, { l: lang, w: workerId, seen: opts.instructions !== "fresh", projects: Object.values(PROJECTS), project: opts.project });
   await page.reload();
   await page.getByTestId("worker-input").fill(workerId);
   await page.getByTestId("signin").click();
   await page.waitForURL("**/home");
+}
+
+/**
+ * Skip the open task: Skip opens the reason chips, one tap on a chip sends it. (On an expired task the
+ * same button is "Next" and opens nothing.)
+ */
+export async function skipTask(page: Page, reason: "cant_see" | "not_sure" | "image_broken" | "other" = "other") {
+  await page.getByTestId("skip").click();
+  const chip = page.getByTestId(`skip-${reason}`);
+  if (await chip.isVisible({ timeout: 800 }).catch(() => false)) await chip.click();
 }
 
 /** Drag on the bbox canvas from/to fractions of its size, with the mouse. */

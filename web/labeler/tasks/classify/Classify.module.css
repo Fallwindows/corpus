@@ -1,0 +1,22 @@
+.editor { display: flex; flex-direction: column; gap: 12px; }
+.tags { border: 0; padding: 0; margin: 0; min-width: 0; }
+.legend { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 1rem; margin-bottom: 8px; padding: 0; }
+.count { font-size: .85rem; font-weight: 600; color: #1E2F86; background: var(--tint); border-radius: 999px; padding: 2px 10px; }
+/* Two big tiles per row on phones; the dock scrolls if a project has many classes. */
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-height: 38dvh; overflow-y: auto; padding: 2px; }
+@media (min-width: 900px) { .grid { grid-template-columns: 1fr; max-height: none; overflow: visible; } }
+.shortcuts { display: none; margin: 0; text-align: center; }
+@media (hover: hover) and (pointer: fine) { .shortcuts { display: block; } }
+.view { display: flex; flex-direction: column; gap: 8px; }
+.h3 { margin: 4px 0 0; font-size: 1rem; font-weight: 600; }
+.chosen { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.chosenTag {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px;
+  border-radius: 999px; border: 2px solid var(--blue); background: var(--tint); color: #1E2F86; font-weight: 600;
+}
+.swatch { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgb(0 0 0 / .35); flex: none; }
+
+.dMark { font-weight: 800; width: 1ch; text-align: center; }
+.dDel { border: 2px dashed var(--border-strong); background: var(--surface); color: #444; }
+.dDel .dMark ~ * { text-decoration: line-through; text-decoration-thickness: 2px; }
+.dAdd { border-color: var(--ok); background: var(--ok-tint); color: #14532d; }

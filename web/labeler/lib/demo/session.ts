@@ -7,6 +7,9 @@ export const DEMO_COOKIE = "corpus_demo_session";
 
 export const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "1";
 
+/** Local mode (`make local`): the same sign-in, but /api/* is proxied to a real Corpus API (lib/local/proxy.ts). */
+export const LOCAL_MODE = process.env.NEXT_PUBLIC_LOCAL_MODE === "1";
+
 function secret(): string {
   return process.env.DEMO_SESSION_SECRET || "corpus-demo-not-a-secret";
 }
@@ -31,7 +34,12 @@ export async function verifySession(value: string | undefined): Promise<string |
   return (await signSession(username)) === value ? username : null;
 }
 
-/** Demo accounts: username -> password and the seeded worker it signs in as (standard labeler). */
+/**
+ * Demo accounts: username -> password and the worker it signs in as. The same fixed ids are seeded in the
+ * demo fake API (lib/demo/fakeApi.ts) and, in local mode, by corpus/localseed (test = standard labeler,
+ * reviewer = reviewer). Change them in both places together.
+ */
 export const DEMO_ACCOUNTS: Record<string, { password: string; workerId: string }> = {
   test: { password: "test", workerId: "22222222-2222-4222-8222-222222222222" },
+  reviewer: { password: "reviewer", workerId: "33333333-3333-4333-8333-333333333333" },
 };

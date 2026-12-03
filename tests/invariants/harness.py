@@ -66,6 +66,7 @@ class Env:
     ladder: Any
     run_dir: Path | None = None
     acks: "AckLog | None" = None
+    decisions: Any = None            # PgDecisionService (decision cards), built by make_env
 
     @property
     def identity_dsn(self) -> str:
@@ -128,8 +129,10 @@ async def make_env(n_shards: int = 4, *, pool_max: int = 10, run_dir: Path | str
         rd = Path(run_dir) if run_dir else None
         if rd:
             rd.mkdir(parents=True, exist_ok=True)
+        from corpus.core.review import PgDecisionService
         env = Env(c, cfg, pools, r, router, cache, engine, reviews, admin, ladder, rd,
-                  AckLog(rd / "acks.jsonl") if rd else None)
+                  AckLog(rd / "acks.jsonl") if rd else None,
+                  decisions=PgDecisionService(pools, router, r, cfg))
         try:
             yield env
         finally:
@@ -263,21 +266,29 @@ async def task_row(pools: Pools, router, ref: str) -> asyncpg.Record | None:
 
 async def expire_leases(pools: Pools, task_ids: Iterable[UUID] | None = None, *,
                         seconds_ago: float = 5.0) -> int:
-    """Simulated clock: make leases expired. Only lease_expires_at changes (no state transition)."""
+    """Simulated clock: make leases expired. The task's `lease_expires_at` moves, and so does the
+    current lease's row in `leases` (history is append-only: maintenance mode, as the rebalancer
+    does), because late submit (decisions.md #72) judges a swept task by its lease row."""
     n = 0
     tids = list(task_ids) if task_ids is not None else None
     for sid in pools.shard_ids():
         pool = await pools.shard(sid)
-        if tids is None:
-            r = await pool.execute(
-                "UPDATE tasks SET lease_expires_at = now() - make_interval(secs => $1) "
-                "WHERE state='leased'", seconds_ago)
-        else:
-            r = await pool.execute(
-                "UPDATE tasks SET lease_expires_at = now() - make_interval(secs => $2) "
-                "WHERE state='leased' AND task_id = ANY($1::uuid[])", tids, seconds_ago)
-        n += int(r.split()[-1])
-    # leases history row keeps its original expires_at (append-only); the checker reads tasks.
+        async with pool.acquire() as conn, conn.transaction():
+            await conn.execute("SET LOCAL corpus.maintenance = 'on'")
+            if tids is None:
+                rows = await conn.fetch(
+                    "UPDATE tasks SET lease_expires_at = now() - make_interval(secs => $1) "
+                    "WHERE state='leased' RETURNING task_id, lease_version", seconds_ago)
+            else:
+                rows = await conn.fetch(
+                    "UPDATE tasks SET lease_expires_at = now() - make_interval(secs => $2) "
+                    "WHERE state='leased' AND task_id = ANY($1::uuid[]) RETURNING task_id, lease_version",
+                    tids, seconds_ago)
+            for r in rows:
+                await conn.execute(
+                    "UPDATE leases SET expires_at = now() - make_interval(secs => $3) "
+                    "WHERE task_id=$1 AND lease_version=$2", r["task_id"], r["lease_version"], seconds_ago)
+            n += len(rows)
     return n
 
 

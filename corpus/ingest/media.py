@@ -91,3 +91,45 @@ async def thumbnail(src: str, dst: str) -> None:
                             "-vf", vf, "-q:v", "6", dst)
     if rc != 0 or not os.path.exists(dst) or os.path.getsize(dst) == 0:
         raise MediaError(f"ffmpeg thumbnail failed: {err.decode(errors='replace')[:200]}")
+
+
+WORK_MAX = 1280
+WORK_QUALITY = 80
+
+
+def _work_pillow(src: str, dst: str, max_side: int, quality: int) -> None:
+    from PIL import Image   # optional dependency (pyproject: pillow); ImportError -> ffmpeg
+    with Image.open(src) as im:
+        im.seek(0)
+        # No EXIF transpose: the stored width/height come from ffprobe (raw pixel grid), and boxes
+        # are drawn in that grid, so the work image keeps the same orientation.
+        if im.mode not in ("RGB", "RGBA"):
+            im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
+        w, h = im.size
+        scale = min(1.0, max_side / max(w, h))          # never upscale
+        if scale < 1.0:
+            im = im.resize((max(1, round(w * scale)), max(1, round(h * scale))),
+                           Image.Resampling.LANCZOS)
+        im.save(dst, "WEBP", quality=quality, method=4)
+
+
+async def work_rendition(src: str, dst: str, max_side: int = WORK_MAX,
+                         quality: int = WORK_QUALITY) -> bool:
+    """The phone-sized work image (decisions.md #55): WebP, long side <= max_side (never upscaled),
+    quality 80. Pillow first, then ffmpeg's libwebp encoder. Returns False when neither can make
+    it (the lease then falls back to the original); never raises for undecodable input."""
+    try:
+        await asyncio.to_thread(_work_pillow, src, dst, max_side, quality)
+        if os.path.exists(dst) and os.path.getsize(dst) > 0:
+            return True
+    except ImportError:
+        pass
+    except Exception:  # noqa: BLE001 — decoder Pillow lacks (e.g. some camera formats): try ffmpeg
+        pass
+    vf = (f"scale='if(gt(iw,ih),min({max_side},iw),-2)':'if(gt(iw,ih),-2,min({max_side},ih))'")
+    try:
+        rc, _, _ = await _run(FFMPEG, "-v", "error", "-y", "-i", src, "-frames:v", "1",
+                              "-vf", vf, "-c:v", "libwebp", "-quality", str(quality), dst)
+    except (OSError, asyncio.TimeoutError):
+        return False
+    return rc == 0 and os.path.exists(dst) and os.path.getsize(dst) > 0

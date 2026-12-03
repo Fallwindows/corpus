@@ -44,7 +44,7 @@ export type TransportResult =
 export type Transport = (e: OutboxEntry) => Promise<TransportResult>;
 
 export type Outcome =
-  | { type: "done"; entry: OutboxEntry; body: unknown; replayed: boolean }
+  | { type: "done"; entry: OutboxEntry; body: unknown; replayed: boolean; late: boolean }
   | { type: "queued"; entry: OutboxEntry; error: string }
   | { type: "failed"; entry: OutboxEntry; status: number; code: string; message: string };
 
@@ -89,6 +89,14 @@ export function backoffMs(attempt: number, retryAfterMs: number | undefined, opt
 /** Classify an HTTP status for the outbox. */
 export function isRetryableStatus(status: number): boolean {
   return status >= 500 || status === 408 || status === 429;
+}
+
+/**
+ * A submit the server accepted AFTER the lease ended (late submit, ui-stage plan). The only place that
+ * knows which field says so; a late accept is a success, never an error.
+ */
+export function isLateAccepted(body: unknown): boolean {
+  return !!body && typeof body === "object" && (body as { late?: unknown }).late === true;
 }
 
 type Listener = (o: Outcome) => void;
@@ -204,7 +212,7 @@ export class Outbox {
       if (r.type === "ok") {
         await this.store.delete(stored.key);
         this.emitChange();
-        return { type: "done", entry: stored, body: r.body, replayed: r.replayed };
+        return { type: "done", entry: stored, body: r.body, replayed: r.replayed, late: isLateAccepted(r.body) };
       }
       if (r.type === "fail") {
         await this.store.delete(stored.key);

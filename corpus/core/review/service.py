@@ -20,17 +20,20 @@ import asyncpg
 
 from corpus.common import idem
 from corpus.common.config import STATUS_CACHE_TTL_S, Settings, settings as default_settings
-from corpus.common.db import Pools, bucket_tx
+from corpus.common.db import Pools, bucket_read, bucket_tx
 from corpus.common.errors import (
     InvalidPayload, InvalidState, LeaseExpired, LeaseMismatch, NotFound, WorkerNotAllowed,
 )
+from corpus.common.projects import get_project
 from corpus.common.status_guard import StatusGuard, rerun_on_status_change
-from corpus.common.ids import dispute_ref as mk_dispute_ref, parse_dispute_ref, parse_task_ref, task_ref as mk_task_ref
+from corpus.common.ids import card_ref as mk_card_ref, dispute_ref as mk_dispute_ref, parse_dispute_ref, parse_task_ref, task_ref as mk_task_ref
 from corpus.common.outbox import emit
 from corpus.contracts.interfaces import (
-    Decision, DisputeKind, DisputeView, ResolveRequest, ResolveResult, ReviewRequest, ReviewResult,
-    Router, StatusCache, TaskState, WorkerStatus,
+    DisputeKind, DisputeView, PreviewFixRequest, PreviewFixResult, ProjectConfig,
+    Resolution, ResolveRequest, ResolveResult, ReviewDecision, ReviewRequest, ReviewResult, Router,
+    StatusCache, TaskState, WorkerStatus,
 )
+from corpus.core.review.fix import score_correction, score_fix
 
 REVIEW_KINDS = ("review", "recheck")
 # The parent state a review/recheck task expects to find (behavior.md §5).
@@ -132,6 +135,7 @@ class PgReviewService:
         if not -2**63 <= req.lease_token < 2**63:
             raise LeaseMismatch("lease token out of range")
         _check_text(req.reason, "reason")
+        _check_review_shape(req)
         # FINDING-201: the status (Redis, else identity) is read at the start of EVERY attempt —
         # outside the DB transaction — so WRONG_SHARD retries re-check it, and confirmed (re-read if
         # older than TTL) right before commit. Enforced only when not replaying.
@@ -172,41 +176,69 @@ class PgReviewService:
 
         if WorkerStatus(status) != WorkerStatus.REVIEWER:
             raise WorkerNotAllowed("only workers with status 'reviewer' may decide reviews")
-        if task["kind"] not in REVIEW_KINDS:
-            raise InvalidState(f"task {ref} is not a review/recheck task")
-        if task["state"] != "leased":
-            raise InvalidState(f"task {ref} is {task['state']}, not leased")
-        if task["leased_by"] != reviewer_id or task["lease_version"] != req.lease_token:
-            raise LeaseMismatch(f"lease token does not match task {ref}")
-        if task["expired"]:
-            raise LeaseExpired(f"lease on task {ref} has expired")
-        if reviewer_id in (task["excluded_workers"] or []):
-            raise WorkerNotAllowed("worker is excluded from this task")
+        _check_review_lease(task, ref, reviewer_id, req.lease_token)
 
         is_recheck = task["kind"] == "recheck"
         parent_id: UUID = task["parent_task_id"]
         parent = await conn.fetchrow(
-            "SELECT task_id, kind, state, asset_id FROM tasks WHERE task_id=$1 FOR UPDATE", parent_id)
+            "SELECT task_id, kind, state, asset_id, project_id FROM tasks WHERE task_id=$1 FOR UPDATE",
+            parent_id)
         if parent is None or parent["state"] != _PARENT_STATE[task["kind"]]:
             raise InvalidState(
                 f"reviewed task is {parent['state'] if parent else 'missing'}, "
                 f"expected {_PARENT_STATE[task['kind']]}")
         label = await conn.fetchrow(
-            "SELECT label_id, worker_id FROM label_versions WHERE task_id=$1", parent_id)
+            "SELECT label_id, worker_id, payload, schema_id, schema_version FROM label_versions "
+            "WHERE task_id=$1", parent_id)
         if label is None:
             raise InvalidState("reviewed task has no label")
         labeler_id: UUID = label["worker_id"]
         if labeler_id == reviewer_id:  # DB CHECK on reviews backs this up
             raise WorkerNotAllowed("reviewer may not review their own work")
 
+        # decisions.md #52 / #47: a fix is scored against the label; on single-choice
+        # classification a reject names the correct class (stored as the correction).
+        decision = ReviewDecision(req.decision)
+        outcome: str | None = None
+        severity: str | None = None
+        score: float | None = None
+        if decision == ReviewDecision.FIX:
+            project = await self._project(parent["project_id"], required=True)
+            severity, score = score_fix(project, label["payload"], req.corrected_payload)
+            outcome = "approve" if severity == "minor" else "reject"
+        elif decision == ReviewDecision.REJECT and \
+                (label["schema_id"], label["schema_version"]) == ("classify", 1):
+            project = await self._project(parent["project_id"], required=False)
+            if req.corrected_payload is not None:
+                if project is None:
+                    raise InvalidState("the reviewed task's project is missing")
+                score, agreed = score_correction(project, label["payload"], req.corrected_payload)
+                if agreed:
+                    raise InvalidPayload("the corrected class is the label's own class: approve "
+                                         "it, or name a different class")
+            elif project is not None and project.classes:
+                raise InvalidPayload("a reject on a single-choice classification project must "
+                                     "name the correct class (corrected_payload {\"cls\": ...})")
+        elif req.corrected_payload is not None:
+            raise InvalidPayload("corrected_payload is only sent with decision 'fix' (or a reject "
+                                 "on a single-choice classification project)")
+        effective = outcome or decision.value     # the path the label takes: approve | reject
+
         review_id = uuid.uuid4()
-        decision = Decision(req.decision)
         await conn.execute(
             "INSERT INTO reviews (review_id, review_task_id, reviewed_task_id, label_id, bucket, "
-            "reviewer_id, labeler_id, decision, reason, is_recheck, idempotency_key) "
-            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+            "reviewer_id, labeler_id, decision, reason, is_recheck, idempotency_key, outcome) "
+            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
             review_id, task_id, parent_id, label["label_id"], bucket, reviewer_id, labeler_id,
-            decision.value, req.reason, is_recheck, key)
+            decision.value, req.reason, is_recheck, key, outcome)
+        correction_id: UUID | None = None
+        if req.corrected_payload is not None:
+            correction_id = uuid.uuid4()
+            await conn.execute(
+                "INSERT INTO label_corrections (correction_id, bucket, task_id, label_id, "
+                "review_id, reviewer_id, payload, score) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+                correction_id, bucket, parent_id, label["label_id"], review_id, reviewer_id,
+                req.corrected_payload, float(score if score is not None else 0.0))
         # The review task's own state only records completion; the decision lives in `reviews`.
         await conn.execute(
             "UPDATE tasks SET state='submitted', leased_by=NULL, lease_expires_at=NULL WHERE task_id=$1",
@@ -216,10 +248,18 @@ class PgReviewService:
         await emit(conn, bucket=bucket, event_type="ReviewRecorded", aggregate_id=parent_id, payload={
             "review_id": review_id, "review_task_id": task_id, "reviewed_task_id": parent_id,
             "label_id": label["label_id"], "reviewer_id": reviewer_id, "labeler_id": labeler_id,
-            "decision": decision.value, "is_recheck": is_recheck})
+            "decision": decision.value, "is_recheck": is_recheck, "outcome": outcome,
+            "correction_id": correction_id})
+        if correction_id is not None:
+            await emit(conn, bucket=bucket, event_type="LabelCorrected", aggregate_id=parent_id,
+                       payload={"correction_id": correction_id, "review_id": review_id,
+                                "task_id": parent_id, "label_id": label["label_id"],
+                                "reviewer_id": reviewer_id, "labeler_id": labeler_id,
+                                "score": float(score if score is not None else 0.0),
+                                "severity": severity or "major", "is_recheck": is_recheck})
 
         d_ref: str | None = None
-        if decision == Decision.APPROVE:
+        if effective == "approve":
             new_state = TaskState.APPROVED
             await conn.execute("UPDATE tasks SET state='approved' WHERE task_id=$1", parent_id)
             if not is_recheck and parent["kind"] in ("label", "double_label"):
@@ -233,9 +273,10 @@ class PgReviewService:
             await conn.execute("UPDATE tasks SET state='disputed' WHERE task_id=$1", parent_id)
             dispute_id = uuid.uuid4()
             await conn.execute(
-                "INSERT INTO disputes (dispute_id, bucket, asset_id, task_id, kind, ref_id) "
-                "VALUES ($1,$2,$3,$4,$5,$6)",
-                dispute_id, bucket, parent["asset_id"], parent_id, kind.value, review_id)
+                "INSERT INTO disputes (dispute_id, bucket, asset_id, task_id, kind, ref_id, project_id) "
+                "VALUES ($1,$2,$3,$4,$5,$6,$7)",
+                dispute_id, bucket, parent["asset_id"], parent_id, kind.value, review_id,
+                parent["project_id"])
             d_ref = mk_dispute_ref(bucket, dispute_id)
             if is_recheck:
                 # Bad label found on re-review: pull it from exports and claw back pay immediately.
@@ -247,10 +288,180 @@ class PgReviewService:
 
         result = ReviewResult(review_id=review_id, task_ref=ref,
                               reviewed_task_ref=mk_task_ref(bucket, parent_id),
-                              reviewed_task_state=new_state, dispute_ref=d_ref)
+                              reviewed_task_state=new_state, dispute_ref=d_ref,
+                              correction_id=correction_id, severity=severity, score=score)
         await guard.confirm()   # FINDING-201: bound read → commit staleness to TTL
         await idem.store(conn, reviewer_id, key, bucket, "review", rh, result.model_dump(mode="json"))
         return result, False
+
+
+    async def _project(self, project_id: UUID, *, required: bool) -> ProjectConfig | None:
+        assert self.pools.identity is not None
+        try:
+            return await get_project(self.pools.identity, project_id)
+        except NotFound:
+            if required:
+                raise InvalidState(f"project {project_id} of the reviewed task is missing") from None
+            return None
+
+    # ------------------------------------------------------------------ preview-fix
+    async def preview_fix(self, reviewer_id: UUID, task_ref: str,
+                          req: PreviewFixRequest) -> PreviewFixResult:
+        """Read-only (decisions.md #52): the severity `decide(fix)` would give this correction
+        right now. Same lease checks as decide; no idempotency key, nothing written."""
+        bucket, task_id = _parse_task(task_ref)
+        if not -2**63 <= req.lease_token < 2**63:
+            raise LeaseMismatch("lease token out of range")
+        status = (await self.status_cache.get(reviewer_id)).status
+        if WorkerStatus(status) != WorkerStatus.REVIEWER:
+            raise WorkerNotAllowed("only workers with status 'reviewer' may decide reviews")
+
+        async def read(pool: asyncpg.Pool, shard_id: str):
+            async with bucket_read(pool, bucket) as conn:
+                task = await conn.fetchrow(
+                    "SELECT task_id, kind, state, parent_task_id, project_id, lease_version, "
+                    "       leased_by, excluded_workers, lease_expires_at < now() AS expired "
+                    "FROM tasks WHERE task_id=$1 AND bucket=$2", task_id, bucket)
+                if task is None:
+                    raise NotFound(f"task {task_ref}")
+                _check_review_lease(task, task_ref, reviewer_id, req.lease_token)
+                payload = await conn.fetchval(
+                    "SELECT payload FROM label_versions WHERE task_id=$1", task["parent_task_id"])
+                if payload is None:
+                    raise InvalidState("reviewed task has no label")
+                return task["project_id"], payload
+
+        project_id, original = await self.router.with_bucket(bucket, read)
+        project = await self._project(project_id, required=True)
+        severity, score = score_fix(project, original, req.corrected_payload)
+        return PreviewFixResult(severity=severity, score=score)
+
+
+def _check_review_shape(req: ReviewRequest) -> None:
+    d = ReviewDecision(req.decision)
+    if d == ReviewDecision.FIX and req.corrected_payload is None:
+        raise InvalidPayload("decision 'fix' needs corrected_payload")
+    if d == ReviewDecision.APPROVE and req.corrected_payload is not None:
+        raise InvalidPayload("decision 'approve' takes no corrected_payload")
+
+
+def _check_review_lease(task: asyncpg.Record, ref: str, reviewer_id: UUID, token: int) -> None:
+    if task["kind"] not in REVIEW_KINDS:
+        raise InvalidState(f"task {ref} is not a review/recheck task")
+    if task["state"] != "leased":
+        raise InvalidState(f"task {ref} is {task['state']}, not leased")
+    if task["leased_by"] != reviewer_id or task["lease_version"] != token:
+        raise LeaseMismatch(f"lease token does not match task {ref}")
+    if task["expired"]:
+        raise LeaseExpired(f"lease on task {ref} has expired")
+    if reviewer_id in (task["excluded_workers"] or []):
+        raise WorkerNotAllowed("worker is excluded from this task")
+
+
+async def apply_resolution(conn: asyncpg.Connection, bucket: int, dispute_id: UUID, ref: str,
+                           admin_id: UUID, resolution: Resolution, note: str | None,
+                           gold_wrong: bool, meta: dict[str, Any] | None = None) -> ResolveResult:
+    """Resolve ONE open dispute inside the caller's bucket transaction (behavior.md §6). The single
+    implementation behind POST /disputes/{ref}/resolve AND the decision cards (one call per dispute
+    of the card, same transaction: decisions.md #57). `meta` carries the Rapid Resolve bookkeeping
+    (choice, card_ref, decision_ms, mode, reasons, suggestion_shown, suggestion_accepted, features,
+    bulk_id). Raises NotFound / InvalidState / InvalidPayload / WorkerNotAllowed (the admin is the
+    labeler or the reviewer of the disputed work: checker clause I4)."""
+    meta = meta or {}
+    d = await conn.fetchrow(
+        "SELECT dispute_id, task_id, kind, state, ref_id, project_id FROM disputes "
+        "WHERE dispute_id=$1 AND bucket=$2 FOR UPDATE", dispute_id, bucket)
+    if d is None:
+        raise NotFound(f"dispute {ref}")
+    if d["state"] != "open":
+        raise InvalidState(f"dispute {ref} is already {d['state']}")
+    if gold_wrong and (resolution != Resolution.APPROVE
+                       or d["kind"] != DisputeKind.GOLD_FAILED.value):
+        raise InvalidPayload("gold_wrong is only valid with resolution 'approve' on a "
+                             "gold_failed dispute")
+    # The review behind a review/recheck dispute (ref_id = review_id) and its correction.
+    reviewer_id: UUID | None = None
+    correction_id: UUID | None = None
+    if d["kind"] in (DisputeKind.REVIEW_REJECTED.value, DisputeKind.RECHECK_FAILED.value) \
+            and d["ref_id"] is not None:
+        rv = await conn.fetchrow(
+            "SELECT r.reviewer_id, c.correction_id FROM reviews r LEFT JOIN label_corrections c "
+            "ON c.review_id = r.review_id WHERE r.review_id=$1", d["ref_id"])
+        if rv is not None:
+            reviewer_id, correction_id = rv["reviewer_id"], rv["correction_id"]
+    if resolution == Resolution.ACCEPT_CORRECTION and correction_id is None:
+        raise InvalidPayload("accept_correction needs a dispute that carries a reviewer's "
+                             "correction (a major fix)")
+    task_id: UUID = d["task_id"]
+    task = await conn.fetchrow(
+        "SELECT task_id, kind, state, asset_id FROM tasks WHERE task_id=$1 FOR UPDATE", task_id)
+    if task is None or task["state"] != "disputed":
+        raise InvalidState(f"disputed task is {task['state'] if task else 'missing'}")
+    label = await conn.fetchrow(
+        "SELECT label_id, worker_id FROM label_versions WHERE task_id=$1", task_id)
+    labeler_id: UUID | None = label["worker_id"] if label else None
+    label_id: UUID | None = label["label_id"] if label else None
+    # Nobody resolves their own work, nor work they reviewed, nor a disagreement they were half of
+    # (invariant I4, decisions.md #60): the SAME predicate as the checker and the queue filter.
+    partner_ids: list[UUID] = []
+    if d["kind"] == DisputeKind.CONSENSUS_DISAGREEMENT.value and d["ref_id"] is not None:
+        pr = await conn.fetchrow("SELECT first_worker_id, second_worker_id FROM consensus_pairs "
+                                 "WHERE pair_id=$1", d["ref_id"])
+        if pr is not None:
+            partner_ids = [pr["first_worker_id"], pr["second_worker_id"]]
+    if admin_id is not None and admin_id in (labeler_id, reviewer_id, *partner_ids):
+        raise WorkerNotAllowed("an admin may not resolve a dispute about their own work or "
+                               "their own review")
+    ledgered = task["kind"] in ("label", "double_label")  # gold work is never ledgered (I11)
+
+    if resolution == Resolution.APPROVE:
+        new_state = TaskState.APPROVED
+        await conn.execute("UPDATE tasks SET state='approved' WHERE task_id=$1", task_id)
+        if ledgered and labeler_id is not None:
+            entry = await _ledger_insert(conn, bucket, task_id, labeler_id, "approved")
+            if entry is not None:
+                await emit(conn, bucket=bucket, event_type="WorkApproved", aggregate_id=task_id,
+                           payload={"task_id": task_id, "worker_id": labeler_id, "entry_id": entry})
+        if gold_wrong:
+            # Correction 3 (decisions.md #54): this gold answer fails everyone; stop handing
+            # it out until an admin fixes or retires it.
+            await conn.execute("UPDATE assets SET gold_flagged = true WHERE asset_id=$1",
+                               task["asset_id"])
+    elif resolution == Resolution.ACCEPT_CORRECTION:
+        # Correction 1 (decisions.md #53): approved with the reviewer's correction; the
+        # labeler's own label is not exported and the work is not paid (reversed if it was).
+        new_state = TaskState.APPROVED
+        await conn.execute("UPDATE tasks SET state='approved' WHERE task_id=$1", task_id)
+        if label_id is not None:
+            await _exclude(conn, bucket, label_id, "correction_accepted")
+        if labeler_id is not None:
+            await _reverse_if_paid(conn, bucket, task_id, labeler_id, "correction_accepted")
+    else:
+        new_state = TaskState.REJECTED
+        await conn.execute("UPDATE tasks SET state='rejected' WHERE task_id=$1", task_id)
+        if label_id is not None:
+            await _exclude(conn, bucket, label_id, "admin_rejected")
+        if labeler_id is not None:
+            await _reverse_if_paid(conn, bucket, task_id, labeler_id, "admin_rejected")
+
+    choice = meta.get("choice") or ("gold_wrong" if gold_wrong else None)
+    await conn.execute(
+        "UPDATE disputes SET state='resolved', resolution=$2, resolved_by=$3, resolution_note=$4, "
+        "resolved_at=now(), choice=$5, card_ref=$6, decision_ms=$7, mode=$8, reasons=$9, "
+        "suggestion_shown=$10, suggestion_accepted=$11, features=$12, bulk_id=$13 "
+        "WHERE dispute_id=$1",
+        dispute_id, resolution.value, admin_id, note, choice, meta.get("card_ref"),
+        meta.get("decision_ms"), meta.get("mode"), meta.get("reasons"), meta.get("suggestion_shown"),
+        meta.get("suggestion_accepted"), meta.get("features"), meta.get("bulk_id"))
+    await emit(conn, bucket=bucket, event_type="DisputeResolved", aggregate_id=dispute_id, payload={
+        "dispute_id": dispute_id, "dispute_ref": ref, "task_id": task_id, "kind": d["kind"],
+        "resolution": resolution.value, "resolved_by": admin_id, "labeler_id": labeler_id,
+        "label_id": label_id, "reviewer_id": reviewer_id, "correction_id": correction_id,
+        "gold_wrong": bool(gold_wrong), "project_id": d["project_id"], "choice": choice,
+        "card_ref": meta.get("card_ref"), "mode": meta.get("mode"),
+        "resolution_note": (note[:500] if note else None)})
+    return ResolveResult(dispute_ref=ref, task_ref=mk_task_ref(bucket, task_id), task_state=new_state)
+
 
 
 # =====================================================================================
@@ -293,53 +504,15 @@ class PgAdminService:
         if replay is not None:
             return ResolveResult.model_validate(replay), True
         d = await conn.fetchrow(
-            "SELECT dispute_id, task_id, kind, state FROM disputes WHERE dispute_id=$1 AND bucket=$2 "
-            "FOR UPDATE", dispute_id, bucket)
+            "SELECT dispute_id FROM disputes WHERE dispute_id=$1 AND bucket=$2 FOR UPDATE",
+            dispute_id, bucket)
         if d is None:
             raise NotFound(f"dispute {ref}")
         replay = await idem.lookup(conn, admin_id, key, rh, bucket=bucket)
         if replay is not None:
             return ResolveResult.model_validate(replay), True
-        if d["state"] != "open":
-            raise InvalidState(f"dispute {ref} is already {d['state']}")
-        task_id: UUID = d["task_id"]
-        task = await conn.fetchrow(
-            "SELECT task_id, kind, state FROM tasks WHERE task_id=$1 FOR UPDATE", task_id)
-        if task is None or task["state"] != "disputed":
-            raise InvalidState(f"disputed task is {task['state'] if task else 'missing'}")
-        label = await conn.fetchrow(
-            "SELECT label_id, worker_id FROM label_versions WHERE task_id=$1", task_id)
-        labeler_id: UUID | None = label["worker_id"] if label else None
-        label_id: UUID | None = label["label_id"] if label else None
-        resolution = Decision(req.resolution)
-        ledgered = task["kind"] in ("label", "double_label")  # gold work is never ledgered (I11)
-
-        if resolution == Decision.APPROVE:
-            new_state = TaskState.APPROVED
-            await conn.execute("UPDATE tasks SET state='approved' WHERE task_id=$1", task_id)
-            if ledgered and labeler_id is not None:
-                entry = await _ledger_insert(conn, bucket, task_id, labeler_id, "approved")
-                if entry is not None:
-                    await emit(conn, bucket=bucket, event_type="WorkApproved", aggregate_id=task_id,
-                               payload={"task_id": task_id, "worker_id": labeler_id, "entry_id": entry})
-        else:
-            new_state = TaskState.REJECTED
-            await conn.execute("UPDATE tasks SET state='rejected' WHERE task_id=$1", task_id)
-            if label_id is not None:
-                await _exclude(conn, bucket, label_id, "admin_rejected")
-            if labeler_id is not None:
-                await _reverse_if_paid(conn, bucket, task_id, labeler_id, "admin_rejected")
-
-        await conn.execute(
-            "UPDATE disputes SET state='resolved', resolution=$2, resolved_by=$3, resolution_note=$4, "
-            "resolved_at=now() WHERE dispute_id=$1",
-            dispute_id, resolution.value, admin_id, req.note)
-        await emit(conn, bucket=bucket, event_type="DisputeResolved", aggregate_id=dispute_id, payload={
-            "dispute_id": dispute_id, "dispute_ref": ref, "task_id": task_id, "kind": d["kind"],
-            "resolution": resolution.value, "resolved_by": admin_id, "labeler_id": labeler_id,
-            "label_id": label_id})
-
-        result = ResolveResult(dispute_ref=ref, task_ref=mk_task_ref(bucket, task_id), task_state=new_state)
+        result = await apply_resolution(conn, bucket, dispute_id, ref, admin_id,
+                                        Resolution(req.resolution), req.note, bool(req.gold_wrong))
         await idem.store(conn, admin_id, key, bucket, "admin_resolve", rh, result.model_dump(mode="json"))
         return result, False
 
@@ -360,6 +533,7 @@ class PgAdminService:
         await self.pools.reload_shards()
         sql = (
             "SELECT d.dispute_id, d.bucket, d.task_id, d.kind, d.asset_id, d.created_at, d.state, "
+            "       d.project_id, COALESCE(d.ref_id, d.dispute_id) AS card_key, "
             "       lv.worker_id AS labeler_id "
             "FROM disputes d LEFT JOIN label_versions lv ON lv.task_id = d.task_id "
             "WHERE d.state = 'open' AND ($2::text IS NULL OR d.kind = $2) "
@@ -374,5 +548,6 @@ class PgAdminService:
         return [DisputeView(dispute_ref=mk_dispute_ref(r["bucket"], r["dispute_id"]),
                             task_ref=mk_task_ref(r["bucket"], r["task_id"]),
                             kind=DisputeKind(r["kind"]), asset_id=r["asset_id"],
-                            labeler_id=r["labeler_id"], created_at=r["created_at"], state=r["state"])
+                            labeler_id=r["labeler_id"], created_at=r["created_at"], state=r["state"],
+                            project_id=r["project_id"], card_ref=mk_card_ref(r["bucket"], r["card_key"]))
                 for r in rows[:limit]]

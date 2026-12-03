@@ -14,7 +14,7 @@ function demoStorageState(user: string | undefined, baseURL: string) {
   const sig = createHash("sha256").update(`${secret}:${user}`).digest("base64url");
   const host = new URL(baseURL).hostname;
   return {
-    cookies: [{ name: "corpus_demo_session", value: `${user}.${sig}`, domain: host, path: "/", expires: -1, httpOnly: true, secure: false, sameSite: "Lax" as const }],
+    cookies: [{ name: "corpus_admin_session", value: `${user}.${sig}`, domain: host, path: "/", expires: -1, httpOnly: true, secure: false, sameSite: "Lax" as const }],
     origins: [],
   };
 }

@@ -34,6 +34,11 @@ Other agents run on this Mac at the same time as us. Observed on 2026-11-30:
    | API (host-run uvicorn) | 16800 .. 16819 |
    | k3d API server / ingress | 16443 / 16880 |
    | Locust web / metrics | 16089 / 16090 |
+   | Local mode (`make local`, project `corpuslocal`): labeler / admin websites | 16830 / 16831 |
+   | Local mode: LocalStack (presigned media URLs for the browser) / API | 16832 / 16833 |
+
+   Local mode publishes nothing else: its databases, Redis and Redpanda are reachable only inside the
+   `corpuslocal` Docker network, so it cannot clash with the test stack's ports.
 
    Before binding, check the port is free (`lsof -nP -iTCP:<port> -sTCP:LISTEN`); if it is not,
    STOP and report — do not pick another range on your own.

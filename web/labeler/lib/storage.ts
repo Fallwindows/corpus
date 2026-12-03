@@ -18,6 +18,8 @@ export const KEYS = {
   held: (worker: string, role: Role) => `corpus.held.${worker}.${role}`,
   /** ISO time the worker finished the onboarding flow on this device. */
   onboarded: (worker: string) => `corpus.onboarded.${worker}`,
+  /** last trial_size /me told us, so the progress still reads right offline */
+  trialSize: (worker: string) => `corpus.trialSize.${worker}`,
 };
 
 /** The task currently open on this device, plus the unsent draft, so a reload resumes it. */
@@ -37,3 +39,14 @@ export function saveHeld<D>(worker: string, role: Role, h: HeldTask<D> | null) {
 }
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Leases fetched ahead of time (prefetch buffer), kept so a reload reuses them instead of stranding them. */
+const bufKey = (worker: string, role: Role) => `corpus.buffer.${worker}.${role}`;
+export function loadBuffer(worker: string, role: Role): HeldLease[] {
+  const raw = lsGet(bufKey(worker, role));
+  if (!raw) return [];
+  try { const v = JSON.parse(raw); return Array.isArray(v) ? (v as HeldLease[]) : []; } catch { return []; }
+}
+export function saveBuffer(worker: string, role: Role, leases: HeldLease[]) {
+  lsSet(bufKey(worker, role), leases.length ? JSON.stringify(leases) : null);
+}

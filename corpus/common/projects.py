@@ -21,15 +21,36 @@ async def get_project(identity: asyncpg.Pool, project_id: UUID) -> ProjectConfig
     row = await identity.fetchrow("SELECT * FROM projects WHERE project_id=$1", project_id)
     if row is None:
         raise NotFound(f"project {project_id}")
-    cfg = ProjectConfig(**{f: row[f] for f in ProjectConfig.model_fields})
+    cfg = project_from_row(row)
     _CACHE[k] = (time.monotonic(), cfg)
     return cfg
 
 
+def project_from_row(row: asyncpg.Record) -> ProjectConfig:
+    return ProjectConfig(**{f: row[f] for f in ProjectConfig.model_fields})
+
+
+def invalidate_project(project_id: UUID) -> None:
+    """Drop this process's cached config of a project (after an admin edit). Other processes
+    pick the edit up when their 30 s entry expires (decisions.md #51)."""
+    for k in [k for k in _CACHE if k[1] == project_id]:
+        _CACHE.pop(k, None)
+
+
+_INSERT_COLS = ("project_id", "name", "schema_id", "schema_version", "double_label_rate",
+                "spot_check_rate", "trial_size", "comparer", "comparer_params", "lease_seconds",
+                "classes", "instructions_md", "multi_label", "status", "config_version",
+                "class_examples", "vendor")
+
+
 async def create_project(identity: asyncpg.Pool, cfg: ProjectConfig) -> None:
+    """Insert a project (idempotent on project_id: an existing row is left unchanged).
+    Raises InvalidPayload when the config breaks a rule in `schemas.check_project_config`."""
+    from corpus.core.tasks.schemas import check_project_config   # lazy: core.tasks imports us
+    check_project_config(cfg)
+    data = cfg.model_dump(mode="json")
+    vals = [getattr(cfg, c) if c == "project_id" else data[c] for c in _INSERT_COLS]
     await identity.execute(
-        "INSERT INTO projects (project_id,name,schema_id,schema_version,double_label_rate,"
-        "spot_check_rate,trial_size,comparer,comparer_params,lease_seconds) "
-        "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (project_id) DO NOTHING",
-        cfg.project_id, cfg.name, cfg.schema_id, cfg.schema_version, cfg.double_label_rate,
-        cfg.spot_check_rate, cfg.trial_size, cfg.comparer, cfg.comparer_params, cfg.lease_seconds)
+        f"INSERT INTO projects ({', '.join(_INSERT_COLS)}) "
+        f"VALUES ({', '.join(f'${i + 1}' for i in range(len(_INSERT_COLS)))}) "
+        "ON CONFLICT (project_id) DO NOTHING", *vals)

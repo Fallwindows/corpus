@@ -40,7 +40,7 @@ BAD = [
 
 
 def test_registry_has_four_v0_types():
-    assert known_schemas() == [("bbox", 1), ("classify", 1), ("freeform", 1), ("segment", 1)]
+    assert known_schemas() == [("bbox", 1), ("classify", 1), ("classify", 2), ("freeform", 1), ("segment", 1)]
 
 
 @pytest.mark.parametrize("sid,payload", GOOD)

@@ -1,0 +1,8 @@
+.wrap { display: flex; flex-direction: column; gap: 14px; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.meta { color: var(--secondary); font-size: .9rem; }
+.reasons { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.rchip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 999px; border: 2px solid var(--border-strong); background: var(--white); font-weight: 600; font-size: .92rem; }
+.note { margin: 0; padding: 10px 14px; border-left: 4px solid var(--border-strong); background: var(--surface); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.gold { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.big { font-size: 1.15rem; font-weight: 650; margin: 0; }

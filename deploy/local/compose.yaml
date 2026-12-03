@@ -1,0 +1,304 @@
+# Local mode: the real Corpus backend + both websites on one computer (`make local`, scripts/local.sh).
+#
+# Separate from deploy/compose.yaml (the test/stress stack, project `corpusplat`) on purpose:
+#  - compose project `corpuslocal`, its own named volumes, label com.corpuslocal=1, no `cpx-` names;
+#  - NO database / Redis / Redpanda port is published to the host (nothing can clash with the test stack);
+#  - only the websites (16830, 16831), LocalStack (16832, for presigned image URLs the browser loads)
+#    and the API (16833, for curl / docs) are published, on 127.0.0.1 only (docs/contracts/coexistence.md);
+#  - every service has CPU and memory limits (the default stack totals 5.5 CPUs of limits
+#    (6.75 with SHARDS=4 and make local-sim running), ~5 GB RAM).
+# Always run through scripts/local.sh, which does the ordering (data -> bootstrap -> backend -> seed -> web).
+name: corpuslocal
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: 10m, max-file: "2"}
+
+x-pg: &pg
+  image: postgres:16
+  environment: {POSTGRES_USER: corpus, POSTGRES_PASSWORD: corpus, POSTGRES_DB: corpus}
+  # Small-laptop settings instead of the shared deploy/postgres/postgresql.conf (1 GB shared_buffers).
+  command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=128MB",
+            "-c", "effective_cache_size=512MB", "-c", "max_wal_size=512MB", "-c", "log_min_messages=warning"]
+  labels: {com.corpuslocal: "1"}
+  logging: *logging
+  shm_size: 256m
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U corpus"]
+    interval: 2s
+    timeout: 3s
+    retries: 60
+  cpus: 0.75
+  mem_limit: 768m
+
+x-backend-env: &backend-env
+  CORPUS_IDENTITY_DSN: postgresql://corpus:corpus@identity:5432/corpus_identity
+  CORPUS_REDIS_URL: redis://redis:6379/0
+  CORPUS_KAFKA: redpanda:9092
+  CORPUS_AWS_ENDPOINT: http://localstack:4566
+  CORPUS_OPENSEARCH: http://opensearch:9200
+  CORPUS_POOL_MAX: "8"
+  AWS_DEFAULT_REGION: us-east-1
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+
+x-backend: &backend
+  image: corpuslocal-backend:dev
+  pull_policy: never
+  environment: *backend-env
+  labels: {com.corpuslocal: "1"}
+  logging: *logging
+  restart: unless-stopped
+  cpus: 0.25
+  mem_limit: 256m
+
+services:
+  # ------------------------------------------------------------------ data services
+  identity:
+    <<: *pg
+    environment: {POSTGRES_USER: corpus, POSTGRES_PASSWORD: corpus, POSTGRES_DB: corpus_identity}
+    volumes: ["identity-data:/var/lib/postgresql/data"]
+    cpus: 0.5
+    mem_limit: 512m
+  shard0:
+    <<: *pg
+    volumes: ["shard0-data:/var/lib/postgresql/data"]
+  shard1:
+    <<: *pg
+    profiles: ["four"]
+    cpus: 0.25
+    volumes: ["shard1-data:/var/lib/postgresql/data"]
+  shard2:
+    <<: *pg
+    profiles: ["four"]
+    cpus: 0.25
+    volumes: ["shard2-data:/var/lib/postgresql/data"]
+  shard3:
+    <<: *pg
+    profiles: ["four"]
+    cpus: 0.25
+    volumes: ["shard3-data:/var/lib/postgresql/data"]
+  redis:
+    image: redis:7
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb"]
+    tmpfs: ["/data"]
+    labels: {com.corpuslocal: "1"}
+    logging: *logging
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    cpus: 0.25
+    mem_limit: 192m
+  redpanda:
+    image: redpandadata/redpanda:v24.2.7
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=512M
+      - --reserve-memory=0M
+      - --kafka-addr=internal://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://redpanda:9092
+    volumes: ["redpanda-data:/var/lib/redpanda/data"]
+    labels: {com.corpuslocal: "1"}
+    logging: *logging
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+    cpus: 0.5
+    mem_limit: 900m
+  localstack:
+    image: localstack/localstack:3.8
+    environment: {SERVICES: "s3,sqs,dynamodb", PERSISTENCE: "0", EAGER_SERVICE_LOADING: "1"}
+    # Published so the browser can load presigned media URLs (the API signs them for 127.0.0.1:16832).
+    ports: ["127.0.0.1:16832:4566"]
+    labels: {com.corpuslocal: "1"}
+    logging: *logging
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:4566/_localstack/health | grep -q '\"s3\": \"\\(running\\|available\\)\"'"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+    cpus: 0.5
+    mem_limit: 768m
+  opensearch:
+    image: opensearchproject/opensearch:2.17.1
+    profiles: ["opensearch"]
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+      bootstrap.memory_lock: "false"
+    ulimits: {nofile: {soft: 65536, hard: 65536}}
+    volumes: ["opensearch-data:/usr/share/opensearch/data"]
+    labels: {com.corpuslocal: "1"}
+    logging: *logging
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=2s' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    cpus: 0.75
+    mem_limit: 1g
+
+  # One-shot: create the events topic (the code also creates it on demand; this just makes it explicit).
+  topic-init:
+    image: redpandadata/redpanda:v24.2.7
+    profiles: ["tools"]
+    restart: "no"
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        rpk -X brokers=redpanda:9092 topic create corpus.events -p 8 2>&1 | grep -v 'TOPIC_ALREADY_EXISTS' || true
+        rpk -X brokers=redpanda:9092 topic list
+    labels: {com.corpuslocal: "1"}
+    logging: *logging
+    cpus: 0.25
+    mem_limit: 128m
+
+  # ------------------------------------------------------------------ backend (deploy/api.Dockerfile)
+  api:
+    <<: *backend
+    build: {context: ../.., dockerfile: deploy/api.Dockerfile}
+    pull_policy: build
+    environment:
+      <<: *backend-env
+      # Presigned URLs carry the host-reachable LocalStack address the browser uses; the API's own S3 calls
+      # (the gold sidecar write) go to http://localstack:4566 like every other container.
+      CORPUS_AWS_PUBLIC_ENDPOINT: http://127.0.0.1:16832
+    ports: ["127.0.0.1:16833:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2).status == 200 else 1)"]
+      interval: 3s
+      timeout: 4s
+      retries: 60
+      start_period: 5s
+    cpus: 0.75
+    mem_limit: 512m
+  relay:
+    <<: *backend
+    command: ["python", "-m", "corpus.cli", "relay"]
+  ladder:
+    <<: *backend
+    command: ["python", "-m", "corpus.cli", "ladder"]
+  sweeper:
+    <<: *backend
+    command: ["python", "-m", "corpus.cli", "sweeper"]
+  # Ingest needs ffmpeg/ffprobe, which the API image does not have: the tools image adds them.
+  ingest:
+    <<: *backend
+    image: corpuslocal-tools:dev
+    build: {context: ../.., dockerfile: deploy/local/tools.Dockerfile}
+    pull_policy: build
+    command: ["python", "-m", "corpus.ingest", "run", "--concurrency", "4"]
+    cpus: 0.5
+    mem_limit: 512m
+  # Admin read model into OpenSearch (WITH_OPENSEARCH=1 only).
+  readmodel:
+    <<: *backend
+    profiles: ["opensearch"]
+    command: ["python", "-m", "corpus.events", "consume", "admin"]
+  # WITH_REBALANCER=1 only. It mounts the Docker socket and can START CONTAINERS on this computer.
+  rebalancer:
+    <<: *backend
+    image: corpuslocal-rebalancer:dev
+    build: {context: ../.., dockerfile: deploy/local/rebalancer.Dockerfile}
+    pull_policy: build
+    profiles: ["rebalancer"]
+    user: root
+    command: ["python", "-m", "corpus.cli", "rebalancer"]
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+
+  # One-shot jobs (bootstrap, seed, sim prep): `docker compose run --rm tools python -m corpus.localseed ...`
+  tools:
+    <<: *backend
+    image: corpuslocal-tools:dev
+    profiles: ["tools"]
+    restart: "no"
+    environment:
+      <<: *backend-env
+      CORPUS_API: http://api:8000
+      LOCAL_SHARD_DSN: postgresql://corpus:corpus@shard{i}:5432/corpus
+    cpus: 0.5
+    mem_limit: 512m
+  # `make local-sim`: the stress test's simulated labelers (stress/locustfile.py), gently.
+  sim:
+    <<: *backend
+    image: corpuslocal-tools:dev
+    profiles: ["sim"]
+    restart: "no"
+    environment:
+      CORPUS_STRESS_BASE: http://api:8000
+      CORPUS_RUN_DIR: /tmp/sim
+      CORPUS_STRESS_W_ADMIN: "0"
+      CORPUS_STRESS_P_LATE: "0"
+      CORPUS_STRESS_P_DOUBLE: "0"
+    entrypoint: ["locust", "-f", "stress/locustfile.py", "--headless", "--host", "http://api:8000",
+                 "--only-summary", "--loglevel", "WARNING"]
+    tmpfs: ["/tmp"]
+    cpus: 0.5
+    mem_limit: 512m
+
+  # ------------------------------------------------------------------ websites (next build, standalone)
+  labeler:
+    build:
+      context: ../../web/labeler
+      args: {CORPUS_API_URL: "http://api:8000"}
+    image: corpuslocal-labeler:dev
+    pull_policy: build
+    environment:
+      CORPUS_API_URL: http://api:8000
+      CORPUS_LOCAL_MODE: "1"
+      DEMO_SESSION_SECRET: ${DEMO_SESSION_SECRET:?run make local, which writes .env.local}
+    ports: ["127.0.0.1:16830:3000"]
+    labels: {com.corpuslocal: "1"}
+    logging: *logging
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/signin || exit 1"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+    cpus: 0.5
+    mem_limit: 384m
+  admin:
+    build:
+      context: ../../web/admin
+      args: {CORPUS_API_URL: "http://api:8000"}
+    image: corpuslocal-admin:dev
+    pull_policy: build
+    environment:
+      CORPUS_API_URL: http://api:8000
+      CORPUS_LOCAL_MODE: "1"
+      DEMO_SESSION_SECRET: ${DEMO_SESSION_SECRET:?run make local, which writes .env.local}
+    ports: ["127.0.0.1:16831:3000"]
+    labels: {com.corpuslocal: "1"}
+    logging: *logging
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/signin || exit 1"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+    cpus: 0.5
+    mem_limit: 384m
+
+volumes:
+  identity-data: {labels: {com.corpuslocal: "1"}}
+  shard0-data: {labels: {com.corpuslocal: "1"}}
+  shard1-data: {labels: {com.corpuslocal: "1"}}
+  shard2-data: {labels: {com.corpuslocal: "1"}}
+  shard3-data: {labels: {com.corpuslocal: "1"}}
+  redpanda-data: {labels: {com.corpuslocal: "1"}}
+  opensearch-data: {labels: {com.corpuslocal: "1"}}

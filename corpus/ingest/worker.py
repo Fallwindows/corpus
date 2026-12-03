@@ -20,9 +20,10 @@ from botocore.exceptions import ClientError
 from corpus.common import outbox
 from corpus.common.config import Settings, settings as default_settings
 from corpus.common.db import Pools, bucket_tx
-from corpus.common.errors import NotFound
+from corpus.common.errors import InvalidPayload, NotFound
 from corpus.common.ids import bucket_of, task_ref
 from corpus.common.projects import get_project
+from corpus.core.tasks.schemas import validate_for_project, validate_payload
 from corpus.contracts.interfaces import Router
 from corpus.ingest import media
 from corpus.ingest.aws import Names, client
@@ -183,10 +184,18 @@ class IngestWorker:
             except ValueError:
                 raise Reject(f"missing/invalid project_id metadata: {pid!r}") from None
             try:
-                await get_project(self.pools.identity, project_id)
+                project = await get_project(self.pools.identity, project_id)
             except NotFound:
                 raise Reject(f"unknown project {project_id}") from None
             gold = await self._gold_answer(bucket, key, meta)
+            if gold is not None:
+                # A gold answer is scored against labelers' payloads: it must be a valid payload
+                # of the project's schema and use only the project's classes (decisions.md #48).
+                try:
+                    validate_payload(project.schema_id, project.schema_version, gold)
+                    validate_for_project(project, gold)
+                except InvalidPayload as e:
+                    raise Reject(f"gold_answer rejected: {e}") from None
 
             try:
                 pr = await media.probe(src, ctype)
@@ -196,16 +205,24 @@ class IngestWorker:
             except media.MediaError as e:
                 raise Reject(str(e)) from e
             has_thumb = pr.media_type in ("image", "video")
+            # decisions.md #55: phone-sized work image next to the thumbnail (images only). A
+            # failure is not a Reject: the lease falls back to the original.
+            work_path = os.path.join(tmp, "work.webp")
+            has_work = pr.media_type == "image" and await media.work_rendition(src, work_path)
 
             orig_key, thumb_key = f"orig/{sha}", f"thumbs/{sha}.jpg"
+            work_key = f"work/{sha}.webp"
             await self._put_original(bucket, key, orig_key)
             if has_thumb:
                 await self._aws(self._put_file, self.names.media_bucket, thumb_key, thumb_path, "image/jpeg")
+            if has_work:
+                await self._aws(self._put_file, self.names.media_bucket, work_key, work_path, "image/webp")
             asset_id = asset_id_for(project_id, sha)
             await self._catalog(sha, project_id, asset_id, size, pr.media_type, orig_key)
             inserted = await self._insert_shard(
                 sha=sha, project_id=project_id, asset_id=asset_id, size=size, pr=pr,
-                orig_key=orig_key, thumb_key=thumb_key if has_thumb else None, gold=gold)
+                orig_key=orig_key, thumb_key=thumb_key if has_thumb else None,
+                work_key=work_key if has_work else None, gold=gold)
             return Outcome.INGESTED if inserted else Outcome.DUPLICATE
 
     def _download(self, bucket: str, key: str, path: str) -> tuple[str, int, dict, str | None]:
@@ -267,9 +284,12 @@ class IngestWorker:
                 raise
 
     async def _insert_shard(self, *, sha: str, project_id: UUID, asset_id: UUID, size: int,
-                            pr: media.Probe, orig_key: str, thumb_key: str | None, gold: Any) -> bool:
+                            pr: media.Probe, orig_key: str, thumb_key: str | None, gold: Any,
+                            work_key: str | None = None) -> bool:
         bucket = bucket_of(sha)
         renditions = {"thumb": thumb_key} if thumb_key else {}
+        if work_key:
+            renditions["work"] = work_key
 
         async def write(pool, shard_id: str) -> bool:
             async with bucket_tx(pool, bucket) as conn:

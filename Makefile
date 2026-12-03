@@ -19,4 +19,17 @@ bootstrap4: ## seed 4 shards
 	$(PY) -m corpus.cli bootstrap --shards 4
 test:
 	$(PY) -m pytest -q
-.PHONY: up up1 stack down k3d-up k3d-down bootstrap1 bootstrap4 test
+# ---- local mode: the real backend + both websites on this computer (scripts/local.sh, deploy/local/) ----
+local:       ## build, start, bootstrap and seed; prints links (SHARDS=4, WITH_OPENSEARCH=1, WITH_REBALANCER=1)
+	scripts/local.sh up
+local-sim:   ## simulated labelers against the local stack (USERS=4 RATE=1 THINK_MS=4000 DURATION=10m)
+	scripts/local.sh sim
+local-stop:  ## stop and remove local containers, keep the data
+	scripts/local.sh stop
+local-reset: ## remove local containers AND data volumes (project corpuslocal only)
+	scripts/local.sh reset
+local-logs:  ## follow local logs (SERVICE=api for one service)
+	scripts/local.sh logs
+local-smoke: ## end-to-end check against a running local stack
+	scripts/local_smoke.sh
+.PHONY: up up1 stack down k3d-up k3d-down bootstrap1 bootstrap4 test local local-sim local-stop local-reset local-logs local-smoke

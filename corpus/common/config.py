@@ -23,6 +23,7 @@ DEFAULT_COMPARER_PARAMS = {
     "classify_exact": {},
     "segment_overlap": {"overlap_min": 0.8},
     "freeform_exact": {},
+    "tags_jaccard": {"jaccard_min": 0.8},     # classify@2 (decisions.md #48)
 }
 
 
@@ -33,6 +34,10 @@ class Settings:
     redis_url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://127.0.0.1:16379/0"))
     kafka_bootstrap: str = field(default_factory=lambda: _env("KAFKA", "127.0.0.1:16092"))
     aws_endpoint: str = field(default_factory=lambda: _env("AWS_ENDPOINT", "http://127.0.0.1:16566"))
+    # Endpoint the BROWSER reaches S3 at, used only to presign URLs. Empty = same as aws_endpoint. Local mode
+    # (deploy/local): the API container reaches LocalStack at http://localstack:4566 but presigned URLs must say
+    # http://127.0.0.1:16832, so server-side S3 calls (sidecar writes) and presigning use different endpoints.
+    aws_public_endpoint: str = field(default_factory=lambda: _env("AWS_PUBLIC_ENDPOINT", ""))
     opensearch_url: str = field(default_factory=lambda: _env("OPENSEARCH", "http://127.0.0.1:16920"))
     events_topic: str = field(default_factory=lambda: _env("EVENTS_TOPIC", "corpus.events"))
     redis_prefix: str = field(default_factory=lambda: _env("REDIS_PREFIX", "cpx:"))

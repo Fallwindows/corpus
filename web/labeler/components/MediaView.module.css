@@ -40,3 +40,18 @@ video.media {
   background-repeat: repeat;
   z-index: 3;
 }
+
+/* Zoomed content: images + overlays share one transform so boxes stay glued to the pixels. */
+.stage { position: absolute; inset: 0; transform-origin: 0 0; will-change: transform; }
+.blur { filter: blur(12px); transform: scale(1.04); }
+.hidden { opacity: 0; }
+.panLayer { position: absolute; inset: 0; z-index: 1; touch-action: none; -webkit-tap-highlight-color: transparent; }
+.panLayer[data-zoomed] { cursor: grab; }
+.zoomBtn {
+  position: absolute; right: 10px; bottom: 10px; z-index: 5;
+  display: grid; place-items: center; width: 48px; height: 48px; border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / .55); background: rgb(17 17 17 / .62); color: #fff; cursor: pointer;
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.zoomBtn:hover { background: rgb(17 17 17 / .78); }
+.zoomBtn:focus-visible { outline: 3px solid #fff; outline-offset: 2px; border-radius: 999px; }

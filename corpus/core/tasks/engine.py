@@ -26,19 +26,21 @@ from corpus.common.errors import (InvalidPayload, InvalidState, LeaseExpired, Le
 from corpus.common.ids import dispute_ref, parse_task_ref, task_ref, unit_hash
 from corpus.common.projects import get_project
 from corpus.common.status_guard import StatusGuard, rerun_on_status_change
-from corpus.contracts.interfaces import (AssetView, ClaimRequest, Lease, ProjectConfig, Role,
-                                         Router, StatusCache, SubmitRequest, SubmitResult,
-                                         TaskKind, TaskState, WorkerStatus)
+from corpus.contracts.interfaces import (AssetView, ClaimRequest, Lease, ProjectBrief,
+                                         ProjectConfig, Role, Router, StatusCache, SubmitRequest,
+                                         SubmitResult, TaskKind, TaskState, WorkerStatus)
 from corpus.core.consensus.comparers import get_comparer
 from corpus.core.routing.router import map_db_error
 from corpus.core.tasks.gold import GoldAllocator
-from corpus.core.tasks.schemas import validate_payload
+from corpus.core.tasks.schemas import fix_allowed, validate_for_project, validate_payload
 
 log = logging.getLogger(__name__)
 
 REDIS_TIMEOUT_S = 0.25
 DOUBLE_LABEL_PRIORITY_BOOST = 10
 REVIEW_PRIORITY_BOOST = 5
+LATE_SUBMIT_WINDOW_S = 30 * 60          # decisions.md #72: a lease may be used up to 30 min after it ended
+BROKEN_SKIPS_TO_FLAG = 3                # decisions.md #74: image_broken skips (distinct workers) per asset
 SUBMITTABLE_KINDS = {TaskKind.LABEL.value, TaskKind.DOUBLE_LABEL.value, TaskKind.GOLD.value}
 
 _CLAIM_SQL = """
@@ -55,6 +57,7 @@ SELECT t.* FROM tasks t
  WHERE t.assigned_worker = $3 AND t.project_id = $1 AND t.pool = $2 AND t.state = 'queued'
    AND t.task_id <> ALL($4::uuid[])
    AND EXISTS (SELECT 1 FROM owned_buckets ob WHERE ob.bucket = t.bucket AND ob.state = 'active')
+   AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.asset_id = t.asset_id AND a.gold_flagged)
  ORDER BY t.created_at
  FOR UPDATE OF t SKIP LOCKED LIMIT 1
 """
@@ -76,6 +79,15 @@ def claim_pool(status: WorkerStatus, role: Role) -> str:
     if status == WorkerStatus.TRIAL:
         return "gold"
     return "label"
+
+
+def project_brief(project: ProjectConfig) -> ProjectBrief:
+    """The project part of a lease. class_examples carry S3 KEYS here; the API presigns them
+    (corpus.api.app.presign_lease) like the asset URLs."""
+    return ProjectBrief(name=project.name, classes=project.classes,
+                        instructions_md=project.instructions_md, multi_label=project.multi_label,
+                        config_version=project.config_version,
+                        class_examples=project.class_examples, fix_allowed=fix_allowed(project))
 
 
 def comparer_params(project: ProjectConfig) -> dict[str, Any]:
@@ -213,8 +225,11 @@ class PgTaskEngine:
             thumb, media = await self.url_signer(fields)
         else:
             thumb, media = renditions.get("thumb"), (a["s3_key"] or None)
+        # decisions.md #55: the 1280 px work rendition (an S3 key; presigned by the API), else
+        # whatever the original's URL is.
+        work = renditions.get("work") or media
         return AssetView(asset_id=a["asset_id"], media_type=a["media_type"], thumb_url=thumb,
-                         media_url=media, width=a["width"], height=a["height"],
+                         media_url=media, work_url=work, width=a["width"], height=a["height"],
                          duration_ms=a["duration_ms"])
 
     # ------------------------------------------------------------------ claim
@@ -223,6 +238,11 @@ class PgTaskEngine:
         project = await self._mapped(get_project(self.pools.identity, req.project_id))
         status = (await self.status_cache.get(worker_id)).status
         pool_name = claim_pool(WorkerStatus(status), Role(req.role))
+        if project.status == "draft" or (project.status == "archived" and pool_name != "review"):
+            # decisions.md #51: a draft hands out nothing and an archived project no new labeling
+            # or gold (204), after the permission check so a cut-off worker still gets 403. Review
+            # and recheck work on an archived project goes on: probation / cut-off sagas wait on it.
+            return None
         await self._check_lease_slots(worker_id)
         found = await self._claim_any(worker_id, project, pool_name)
         if found is None and pool_name == "gold":
@@ -237,7 +257,8 @@ class PgTaskEngine:
         return Lease(task_ref=ref, kind=TaskKind(t["kind"]), project_id=t["project_id"],
                      lease_token=t["lease_version"], expires_at=t["lease_expires_at"],
                      asset=await self._asset_view(asset), schema_id=project.schema_id,
-                     schema_version=project.schema_version, label_under_review=review_payload)
+                     schema_version=project.schema_version, label_under_review=review_payload,
+                     project=project_brief(project))
 
     async def _claim_any(self, worker_id: UUID, project: ProjectConfig, pool_name: str):
         order = await self.router.claim_order()
@@ -349,11 +370,22 @@ class PgTaskEngine:
                     raise NotFound(f"task {ref}")
                 if t["kind"] not in SUBMITTABLE_KINDS:
                     raise InvalidState(f"task kind {t['kind']} is decided via the review endpoint")
-                if t["state"] != TaskState.LEASED.value:
+                late = False
+                if t["state"] == TaskState.QUEUED.value or (
+                        t["state"] == TaskState.LEASED.value and t["leased_by"] == worker_id
+                        and t["lease_version"] == req.lease_token and t["expired"]):
+                    # Late submit (decisions.md #72): the lease ran out, nobody else took the task.
+                    # Queued (the sweeper ran) or still leased to this worker (it has not yet).
+                    late = await self._late_ok(conn, t, worker_id, req.lease_token)
+                    if not late:
+                        if t["state"] == TaskState.QUEUED.value:
+                            raise InvalidState(f"task is {t['state']}, not leased")
+                        raise LeaseExpired("lease expired")
+                elif t["state"] != TaskState.LEASED.value:
                     raise InvalidState(f"task is {t['state']}, not leased")
-                if t["leased_by"] != worker_id or t["lease_version"] != req.lease_token:
+                if not late and (t["leased_by"] != worker_id or t["lease_version"] != req.lease_token):
                     raise LeaseMismatch("lease token does not match the current lease")
-                if t["expired"]:
+                if not late and t["expired"]:
                     raise LeaseExpired("lease expired")
                 if worker_id in (t["excluded_workers"] or []):
                     raise WorkerNotAllowed("worker is excluded from this task")
@@ -366,6 +398,9 @@ class PgTaskEngine:
                         f"project expects {project.schema_id}@{project.schema_version}, "
                         f"got {req.schema_id}@{req.schema_version}")
                 validate_payload(req.schema_id, req.schema_version, req.payload)
+                validate_for_project(project, req.payload)
+                if late:
+                    await self._re_lease(conn, t, worker_id)
 
                 label_id = uuid.uuid4()
                 created_at = await conn.fetchval(
@@ -388,19 +423,53 @@ class PgTaskEngine:
                                                           req.payload)
 
                 result = SubmitResult(label_id=label_id, task_ref=ref,
-                                      next_state=TaskState(next_state))
+                                      next_state=TaskState(next_state), late=late)
                 await outbox.emit(conn, bucket=bucket, event_type="LabelSubmitted",
                                   aggregate_id=task_id, payload={
                                       "task_id": task_id, "task_ref": ref, "label_id": label_id,
                                       "worker_id": worker_id, "kind": kind,
                                       "project_id": t["project_id"], "asset_id": t["asset_id"],
-                                      "next_state": next_state, "created_at": created_at})
+                                      "next_state": next_state, "created_at": created_at,
+                                      "late": late})
                 # Bound staleness (FINDING-201): if the read is older than TTL by now (row-lock
                 # wait, slow identity), re-read; a changed status re-runs the attempt (rollback).
                 await guard.confirm()
                 await idem.store(conn, worker_id, key, bucket, "submit", rh,
                                  result.model_dump(mode="json"))
                 return result, False
+
+    # ------------------------------------------------------------------ late submit (decisions.md #72)
+    async def _late_ok(self, conn: asyncpg.Connection, t: asyncpg.Record, worker_id: UUID,
+                       token: int) -> bool:
+        """Is this an expired lease the worker may still use? The task row is locked by the caller.
+        Needs: the presented token is still the task's lease_version (nobody claimed it since: every
+        claim bumps it), the last lease row is this worker's, and that lease expired (not just was
+        given back early) at most LATE_SUBMIT_WINDOW_S ago."""
+        if t["lease_version"] != token:
+            return False
+        row = await conn.fetchrow(
+            "SELECT worker_id, expires_at < now() AS ended, now() - expires_at AS ago FROM leases "
+            "WHERE task_id = $1 AND lease_version = $2", t["task_id"], token)
+        return (row is not None and row["worker_id"] == worker_id and row["ended"]
+                and row["ago"].total_seconds() <= LATE_SUBMIT_WINDOW_S)
+
+    async def _re_lease(self, conn: asyncpg.Connection, t: asyncpg.Record, worker_id: UUID) -> None:
+        """Re-lease the task to the late submitter inside the submit transaction: lease_version + 1
+        (so the fencing history stays strictly increasing), a leases row, TaskLeased. The caller
+        then submits it like any leased task; the label keeps the presented (old) token."""
+        new = await conn.fetchrow(
+            "UPDATE tasks SET state = 'leased', lease_version = lease_version + 1, leased_by = $2, "
+            "lease_expires_at = now() + interval '1 minute' WHERE task_id = $1 RETURNING *",
+            t["task_id"], worker_id)
+        await conn.execute(
+            "INSERT INTO leases (task_id, lease_version, bucket, worker_id, expires_at) "
+            "VALUES ($1,$2,$3,$4,$5)", new["task_id"], new["lease_version"], new["bucket"], worker_id,
+            new["lease_expires_at"])
+        await outbox.emit(conn, bucket=new["bucket"], event_type="TaskLeased",
+                          aggregate_id=new["task_id"], payload={
+                              "task_id": new["task_id"], "task_ref": task_ref(new["bucket"], new["task_id"]),
+                              "worker_id": worker_id, "lease_version": new["lease_version"],
+                              "expires_at": new["lease_expires_at"]})
 
     # ------------------------------------------------------------------ follow-ups (§4 step 6)
     @staticmethod
@@ -442,9 +511,9 @@ class PgTaskEngine:
                             ref_id: UUID | None, labeler_id: UUID) -> UUID:
         did = uuid.uuid4()
         await conn.execute(
-            "INSERT INTO disputes (dispute_id, bucket, asset_id, task_id, kind, ref_id) "
-            "VALUES ($1,$2,$3,$4,$5,$6)", did, t["bucket"], t["asset_id"], t["task_id"], kind,
-            ref_id)
+            "INSERT INTO disputes (dispute_id, bucket, asset_id, task_id, kind, ref_id, project_id) "
+            "VALUES ($1,$2,$3,$4,$5,$6,$7)", did, t["bucket"], t["asset_id"], t["task_id"], kind,
+            ref_id, t["project_id"])
         await outbox.emit(conn, bucket=t["bucket"], event_type="DisputeOpened", aggregate_id=did,
                           payload={"dispute_id": did, "dispute_ref": dispute_ref(t["bucket"], did),
                                    "task_id": t["task_id"], "kind": kind, "ref_id": ref_id,
@@ -546,13 +615,26 @@ class PgTaskEngine:
 
     # ------------------------------------------------------------------ release
     async def release(self, worker_id: UUID, task_ref_: str, idempotency_key: str,
-                      lease_token: int) -> bool:
-        """Returns True when this was an idempotent replay (API sets Idempotent-Replay)."""
+                      lease_token: int, *, skip: bool = False, reason: str | None = None) -> bool:
+        """Returns True when this was an idempotent replay (API sets Idempotent-Replay).
+
+        `skip=True` (decisions.md #74): the same transaction also adds the worker to the task's
+        `excluded_workers` (a skipped task never comes back to them: claim filters on it), records a
+        `task_skips` row with the reason and emits TaskSkipped next to the usual LeaseExpired. Three
+        `image_broken` skips by different workers on one asset flag it `broken_flagged`
+        (AssetBrokenFlagged); the asset row is locked before counting, so skips of different tasks
+        of one asset committing together cannot both miss the third. Gold tasks cannot be skipped
+        (the trial needs every item)."""
         bucket, task_id = self._parse(task_ref_)
-        rh = self._request_hash("release", task_ref_, idempotency_key,
-                                {"lease_token": lease_token})
+        body: dict[str, Any] = {"lease_token": lease_token}
+        if skip:
+            body.update(skip=True, reason=reason or "other")
+        rh = self._request_hash("release", task_ref_, idempotency_key, body)
         if not -2**63 <= lease_token < 2**63:
             raise LeaseMismatch("lease token out of range")
+        reason = (reason or "other") if skip else None
+        if skip and reason not in ("cant_see", "not_sure", "image_broken", "other"):
+            raise InvalidPayload("reason must be cant_see, not_sure, image_broken or other")
 
         async def attempt(pool: asyncpg.Pool) -> bool:
             async with pool.acquire() as conn:
@@ -570,14 +652,21 @@ class PgTaskEngine:
                         raise InvalidState(f"task is {t['state']}, not leased")
                     if t["leased_by"] != worker_id or t["lease_version"] != lease_token:
                         raise LeaseMismatch("lease token does not match the current lease")
+                    if skip and t["kind"] == TaskKind.GOLD.value:
+                        raise InvalidState("a trial (gold) item cannot be skipped")
                     await conn.execute(
                         "UPDATE tasks SET state = 'queued', leased_by = NULL, "
-                        "lease_expires_at = NULL WHERE task_id = $1", task_id)
+                        "lease_expires_at = NULL, "
+                        "excluded_workers = CASE WHEN $2::boolean AND NOT ($3 = ANY(excluded_workers)) "
+                        "  THEN array_append(excluded_workers, $3) ELSE excluded_workers END "
+                        "WHERE task_id = $1", task_id, skip, worker_id)
                     # events.json has no LeaseReleased: the lease ended early → LeaseExpired.
                     await outbox.emit(conn, bucket=bucket, event_type="LeaseExpired",
                                       aggregate_id=task_id, payload={
                                           "task_id": task_id, "task_ref": task_ref_,
                                           "worker_id": worker_id, "lease_version": lease_token})
+                    if skip:
+                        await self._record_skip(conn, t, worker_id, reason, task_ref_)
                     await idem.store(conn, worker_id, idempotency_key, bucket, "release", rh,
                                      {"released": True, "task_ref": task_ref_})
                     return False
@@ -587,6 +676,33 @@ class PgTaskEngine:
         if not replayed:
             await self._drop_lease_slot(worker_id, task_ref_)
         return bool(replayed)
+
+    async def _record_skip(self, conn: asyncpg.Connection, t: asyncpg.Record, worker_id: UUID,
+                           reason: str, ref: str) -> None:
+        if reason == "image_broken":
+            # serialise skips of one asset before counting (a skip of another task of the same asset
+            # may commit concurrently); lock order: task row, then asset row
+            await conn.fetchval("SELECT 1 FROM assets WHERE asset_id = $1 FOR UPDATE", t["asset_id"])
+        await conn.execute(
+            "INSERT INTO task_skips (skip_id, task_id, asset_id, bucket, worker_id, reason, lease_version) "
+            "VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (task_id, worker_id) DO NOTHING",
+            uuid.uuid4(), t["task_id"], t["asset_id"], t["bucket"], worker_id, reason, t["lease_version"])
+        await outbox.emit(conn, bucket=t["bucket"], event_type="TaskSkipped", aggregate_id=t["task_id"],
+                          payload={"task_id": t["task_id"], "task_ref": ref, "worker_id": worker_id,
+                                   "lease_version": t["lease_version"], "reason": reason,
+                                   "asset_id": t["asset_id"], "project_id": t["project_id"],
+                                   "kind": t["kind"]})
+        if reason != "image_broken":
+            return
+        n = await conn.fetchval(
+            "SELECT count(DISTINCT worker_id) FROM task_skips WHERE asset_id = $1 AND reason = 'image_broken'",
+            t["asset_id"])
+        if n >= BROKEN_SKIPS_TO_FLAG and await conn.fetchval(
+                "UPDATE assets SET broken_flagged = true WHERE asset_id = $1 AND NOT broken_flagged "
+                "RETURNING true", t["asset_id"]):
+            await outbox.emit(conn, bucket=t["bucket"], event_type="AssetBrokenFlagged",
+                              aggregate_id=t["asset_id"], payload={
+                                  "asset_id": t["asset_id"], "project_id": t["project_id"], "skips": n})
 
     # ------------------------------------------------------------------ sweeper
     async def sweep_expired(self, shard_id: str, limit: int = 1000) -> int:

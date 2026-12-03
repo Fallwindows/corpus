@@ -25,7 +25,43 @@ The target design is AWS, one region, Python; the code here runs against local s
 - **Rebalancer**: moves buckets between shards (split under load) with a short write fence.
 - Contracts: `docs/contracts/` (schema, OpenAPI, events, invariants, behavior).
 
-## Run locally
+## Run Corpus on your computer
+
+One command starts the real Corpus backend on local stand-ins (Postgres for the databases, LocalStack for S3/SQS/DynamoDB, Redpanda for Kafka, Redis), fills it with sample farm photos and accounts, and serves both websites connected to it.
+
+**You need:** Docker Desktop (running), about 6 GB of free memory and 5 GB of free disk. Nothing else: no Python or Node on your computer.
+
+```
+make local          # build, start, seed, then print the links (first run: several minutes)
+make local-sim      # optional: simulated labelers, so the admin pages show live activity (Ctrl-C stops)
+make local-stop     # stop; your data is kept for next time
+make local-reset    # delete this local copy's containers and data, to start fresh
+make local-logs     # follow the logs (SERVICE=api make local-logs for one service)
+make local-smoke    # end-to-end check of a running stack through both websites
+```
+
+| Site | Link | Accounts (username / password) |
+| --- | --- | --- |
+| Labeler | http://127.0.0.1:16830/signin | `test` / `test` (labeler), `reviewer` / `reviewer` (reviewer) |
+| Admin | http://127.0.0.1:16831 | `admin` / `admin` |
+| API docs | http://127.0.0.1:16833/docs | none (send `X-Worker-Id` yourself) |
+
+What you get: a box-drawing project and a classification project made from 18 sample photos that went through the real ingest path (S3 drop, queue, checksum, thumbnail, database), 3 gold photos per project, and some labels already made so the review queue and the dispute queue are not empty. The labeler site's sign-in and sample accounts are for this local copy only; they are not real authentication.
+
+Options: `SHARDS=4 make local` (four database shards instead of one; only on a fresh `make local-reset`), `WITH_OPENSEARCH=1` (adds the admin search index), `WITH_REBALANCER=1` (adds the shard rebalancer; it gets access to Docker and can start new containers, so it is off by default). For the simulation: `USERS=8 RATE=2 THINK_MS=2000 DURATION=10m make local-sim`.
+
+Everything runs as the Docker Compose project `corpuslocal`, and only on 127.0.0.1. The commands above only ever touch that project.
+
+**Troubleshooting**
+
+- *"Docker is not running"*: start Docker Desktop and wait until it says it is running.
+- *"port 1683x is already in use"*: another program uses one of the ports 16830 to 16833. Quit it (`lsof -nP -iTCP:16830 -sTCP:LISTEN` shows which) and run `make local` again.
+- *"The test/stress stack (container cpx-shard-0) is running"*: the developer test stack is up. Stop it with `docker compose -p corpusplat -f deploy/compose.yaml --profile four stop`, then run `make local`.
+- *No tasks left to label, or no reviews or disputes*: the sample set is small (about a dozen box tasks, a few reviews and disputes on a fresh stack; each `make local-smoke` uses one task and one review). `make local-reset && make local` starts over.
+- *Images do not load*: LocalStack keeps no files across restarts; `make local` uploads the photos again, so re-run it after a restart.
+- *Something else*: `make local-logs` (or `SERVICE=ingest make local-logs`) shows what each service is doing.
+
+## Run the developer tests
 
 Requires Docker, and Python 3.13 with a `.venv` that has the project installed (`pip install -e '.[dev]'`).
 

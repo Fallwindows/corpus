@@ -14,19 +14,23 @@
     "TaskCreated":        {"task_id": "uuid", "task_ref": "str", "kind": "str", "project_id": "uuid", "asset_id": "uuid", "parent_task_id": "uuid|null"},
     "TaskLeased":         {"task_id": "uuid", "task_ref": "str", "worker_id": "uuid", "lease_version": "int", "expires_at": "ts"},
     "LeaseExpired":       {"task_id": "uuid", "task_ref": "str", "worker_id": "uuid", "lease_version": "int"},
-    "LabelSubmitted":     {"task_id": "uuid", "task_ref": "str", "label_id": "uuid", "worker_id": "uuid", "kind": "str", "project_id": "uuid", "asset_id": "uuid", "next_state": "str", "created_at": "ts"},
+    "TaskSkipped":        {"task_id": "uuid", "task_ref": "str", "worker_id": "uuid", "lease_version": "int", "reason": "cant_see|not_sure|image_broken|other", "asset_id": "uuid", "project_id": "uuid", "kind": "str"},
+    "AssetBrokenFlagged": {"asset_id": "uuid", "project_id": "uuid", "skips": "int (distinct workers who skipped a task of this asset as image_broken, at the moment the third one landed)"},
+    "LabelSubmitted":     {"task_id": "uuid", "task_ref": "str", "label_id": "uuid", "worker_id": "uuid", "kind": "str", "project_id": "uuid", "asset_id": "uuid", "next_state": "str", "created_at": "ts", "late": "bool (true: late submit of an expired lease that nobody else took; absent/false otherwise)"},
     "GoldScored":         {"task_id": "uuid", "label_id": "uuid", "worker_id": "uuid", "project_id": "uuid", "passed": "bool", "score": "float"},
     "DoubleLabelRequested": {"task_id": "uuid", "double_task_id": "uuid", "labeler_id": "uuid"},
     "ConsensusCompared":  {"pair_id": "uuid", "first_task_id": "uuid", "second_task_id": "uuid", "first_worker_id": "uuid", "second_worker_id": "uuid", "score": "float", "agreed": "bool", "comparer": "str"},
-    "ReviewRecorded":     {"review_id": "uuid", "review_task_id": "uuid", "reviewed_task_id": "uuid", "label_id": "uuid", "reviewer_id": "uuid", "labeler_id": "uuid", "decision": "approve|reject", "is_recheck": "bool"},
+    "ReviewRecorded":     {"review_id": "uuid", "review_task_id": "uuid", "reviewed_task_id": "uuid", "label_id": "uuid", "reviewer_id": "uuid", "labeler_id": "uuid", "decision": "approve|reject|fix", "is_recheck": "bool", "outcome": "approve|reject|null (fix only: minor = approve, major = reject; consumers switch on outcome, falling back to decision)", "correction_id": "uuid|null"},
+    "LabelCorrected":     {"correction_id": "uuid", "review_id": "uuid", "task_id": "uuid", "label_id": "uuid", "reviewer_id": "uuid", "labeler_id": "uuid", "score": "float", "severity": "minor|major", "is_recheck": "bool"},
     "DisputeOpened":      {"dispute_id": "uuid", "dispute_ref": "str", "task_id": "uuid", "kind": "str", "ref_id": "uuid|null", "labeler_id": "uuid", "asset_id": "uuid"},
-    "DisputeResolved":    {"dispute_id": "uuid", "dispute_ref": "str", "task_id": "uuid", "kind": "str", "resolution": "approve|reject", "resolved_by": "uuid", "labeler_id": "uuid", "label_id": "uuid|null"},
+    "DisputeResolved":    {"dispute_id": "uuid", "dispute_ref": "str", "task_id": "uuid", "kind": "str", "resolution": "approve|reject|accept_correction", "resolved_by": "uuid", "labeler_id": "uuid", "label_id": "uuid|null", "reviewer_id": "uuid|null (review_rejected / recheck_failed)", "correction_id": "uuid|null", "gold_wrong": "bool", "project_id": "uuid|null", "choice": "str|null (Rapid Resolve card choice id; null for a plain dispute resolve)", "card_ref": "str|null", "mode": "rapid|detail|bulk|null", "resolution_note": "str|null (the admin note, cut to 500 characters)"},
     "WorkApproved":       {"task_id": "uuid", "worker_id": "uuid", "entry_id": "uuid"},
     "WorkReversed":       {"task_id": "uuid", "worker_id": "uuid", "entry_id": "uuid", "reason": "str"},
     "RecheckQueued":      {"saga_id": "uuid", "worker_id": "uuid", "task_id": "uuid", "recheck_task_id": "uuid"},
-    "WorkerStatusChanged": {"worker_id": "uuid", "from": "str", "to": "str", "status_version": "int", "reason": "str"},
+    "WorkerStatusChanged": {"worker_id": "uuid", "from": "str", "to": "str", "status_version": "int", "reason": "str (admin_override for an admin action; then also admin_id and action)", "admin_id": "uuid|absent", "action": "probation|cut_off|reinstate|promote|demote|absent"},
     "BucketMoved":        {"bucket": "int", "from_shard": "str", "to_shard": "str", "epoch": "int", "fence_ms": "int", "rows": "int"},
     "ShardProvisioned":   {"shard_id": "str", "reason": "str"},
-    "AssetIngested":      {"asset_id": "uuid", "sha256": "str", "project_id": "uuid", "bytes": "int", "media_type": "str"}
+    "AssetIngested":      {"asset_id": "uuid", "sha256": "str", "project_id": "uuid", "bytes": "int", "media_type": "str"},
+    "ExportFinished":     {"job_id": "uuid", "project_id": "uuid", "status": "done|failed", "export_version": "int", "rows": "int", "bytes": "int", "error": "str|absent (identity event; no worker ids, no file link)"}
   }
 }

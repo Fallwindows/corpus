@@ -3,7 +3,7 @@
  * Run with SCREENSHOTS=1 (skipped otherwise so the normal e2e run stays fast).
  */
 import { expect, test, type Page } from "@playwright/test";
-import { centerCanvas, drawBox, FAKE_API, resetApi, signIn, W } from "./helpers";
+import { centerCanvas, drawBox, FAKE_API, resetApi, signIn, W, skipTask } from "./helpers";
 
 const OUT = "docs/screenshots/ui-pass";
 const SIZES = [
@@ -123,7 +123,7 @@ for (const size of SIZES) {
       // skip until a task with missing media (placeholder) and a video show up
       let gotPlaceholder = false, gotVideo = false;
       for (let i = 0; i < 12 && !(gotPlaceholder && gotVideo); i++) {
-        await page.getByTestId("skip").click();
+        await skipTask(page);
         await expect(page.getByTestId("label-task")).toBeVisible();
         await page.waitForTimeout(250);
         if (!gotVideo && await page.getByTestId("video").isVisible()) {
@@ -138,12 +138,12 @@ for (const size of SIZES) {
 
       // lease warning: short lease
       await request.post(`${FAKE_API}/dev/lease-ttl?seconds=45`);
-      await page.getByTestId("skip").click();
+      await skipTask(page);
       await expect(page.getByTestId("lease-warning")).toBeVisible();
       await page.screenshot({ path: `${OUT}/label-lease-warning-${size.name}.png`, fullPage: size.width > 400 });
       // lease expired
       await request.post(`${FAKE_API}/dev/lease-ttl?seconds=2`);
-      await page.getByTestId("skip").click();
+      await skipTask(page);
       await expect(page.getByTestId("expired")).toBeVisible({ timeout: 8_000 });
       await page.screenshot({ path: `${OUT}/label-expired-${size.name}.png`, fullPage: size.width > 400 });
       await request.post(`${FAKE_API}/dev/lease-ttl?seconds=600`);
@@ -151,7 +151,7 @@ for (const size of SIZES) {
       // media failed to load
       await page.route("**/dev/media/**", (r) => r.abort("internetdisconnected"));
       for (let i = 0; i < 4; i++) {
-        await page.getByTestId("skip").click();
+        await skipTask(page);
         await expect(page.getByTestId("skip")).toBeEnabled();
         await expect(page.getByTestId("media")).not.toHaveAttribute("data-status", "loading");
         if (await page.getByTestId("media-error").isVisible().catch(() => false)) break;

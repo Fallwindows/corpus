@@ -1,0 +1,524 @@
+{
+ "_note": "Validated by tests/unit/test_progress_export_contract.py",
+ "progress_report": {
+  "generated_at": "2026-12-02T10:00:00Z",
+  "window_days": 14,
+  "cached": false,
+  "buckets_read": 4096,
+  "vendors": [
+   {
+    "vendor": "Vendor A",
+    "assets": 760,
+    "tasks": {
+     "queued": 160,
+     "leased": 5,
+     "submitted": 2,
+     "in_review": 8,
+     "in_consensus": 3,
+     "disputed": 6,
+     "approved": 562,
+     "rejected": 13,
+     "recheck_pending": 0,
+     "cancelled": 0
+    },
+    "tasks_total": 759,
+    "approval_rate": 0.9774,
+    "agreement_rate": 0.877,
+    "pairs_compared": 136,
+    "labels_per_day": [
+     {
+      "day": "2026-11-19",
+      "labels": 24
+     },
+     {
+      "day": "2026-11-20",
+      "labels": 34
+     },
+     {
+      "day": "2026-11-21",
+      "labels": 43
+     },
+     {
+      "day": "2026-11-22",
+      "labels": 0
+     },
+     {
+      "day": "2026-11-23",
+      "labels": 0
+     },
+     {
+      "day": "2026-11-24",
+      "labels": 55
+     },
+     {
+      "day": "2026-11-25",
+      "labels": 72
+     },
+     {
+      "day": "2026-11-26",
+      "labels": 24
+     },
+     {
+      "day": "2026-11-27",
+      "labels": 34
+     },
+     {
+      "day": "2026-11-28",
+      "labels": 43
+     },
+     {
+      "day": "2026-11-29",
+      "labels": 0
+     },
+     {
+      "day": "2026-11-30",
+      "labels": 0
+     },
+     {
+      "day": "2026-12-01",
+      "labels": 55
+     },
+     {
+      "day": "2026-12-02",
+      "labels": 72
+     }
+    ],
+    "projects": [
+     {
+      "project_id": "00000000-0000-4000-8000-000000000001",
+      "name": "Cattle boxes",
+      "vendor": "Vendor A",
+      "status": "active",
+      "assets": 560,
+      "tasks": {
+       "queued": 120,
+       "leased": 4,
+       "submitted": 2,
+       "in_review": 6,
+       "in_consensus": 3,
+       "disputed": 5,
+       "approved": 412,
+       "rejected": 9,
+       "recheck_pending": 0,
+       "cancelled": 0
+      },
+      "tasks_total": 561,
+      "approval_rate": 0.9786,
+      "agreement_rate": 0.86,
+      "pairs_compared": 96,
+      "labels_per_day": [
+       {
+        "day": "2026-11-19",
+        "labels": 18
+       },
+       {
+        "day": "2026-11-20",
+        "labels": 25
+       },
+       {
+        "day": "2026-11-21",
+        "labels": 31
+       },
+       {
+        "day": "2026-11-22",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-23",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-24",
+        "labels": 40
+       },
+       {
+        "day": "2026-11-25",
+        "labels": 52
+       },
+       {
+        "day": "2026-11-26",
+        "labels": 18
+       },
+       {
+        "day": "2026-11-27",
+        "labels": 25
+       },
+       {
+        "day": "2026-11-28",
+        "labels": 31
+       },
+       {
+        "day": "2026-11-29",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-30",
+        "labels": 0
+       },
+       {
+        "day": "2026-12-01",
+        "labels": 40
+       },
+       {
+        "day": "2026-12-02",
+        "labels": 52
+       }
+      ],
+      "top_disagreements": [
+       {
+        "class_id": "calf",
+        "count": 14,
+        "with_classes": {
+         "cow": 11,
+         "bull": 3
+        }
+       },
+       {
+        "class_id": "cow",
+        "count": 12,
+        "with_classes": {
+         "calf": 11,
+         "heifer": 1
+        }
+       }
+      ],
+      "disagreement_sample": 13
+     },
+     {
+      "project_id": "00000000-0000-4000-8000-000000000002",
+      "name": "Crop health tags",
+      "vendor": "Vendor A",
+      "status": "active",
+      "assets": 200,
+      "tasks": {
+       "queued": 40,
+       "leased": 1,
+       "submitted": 0,
+       "in_review": 2,
+       "in_consensus": 0,
+       "disputed": 1,
+       "approved": 150,
+       "rejected": 4,
+       "recheck_pending": 0,
+       "cancelled": 0
+      },
+      "tasks_total": 198,
+      "approval_rate": 0.974,
+      "agreement_rate": 0.91,
+      "pairs_compared": 40,
+      "labels_per_day": [
+       {
+        "day": "2026-11-19",
+        "labels": 6
+       },
+       {
+        "day": "2026-11-20",
+        "labels": 9
+       },
+       {
+        "day": "2026-11-21",
+        "labels": 12
+       },
+       {
+        "day": "2026-11-22",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-23",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-24",
+        "labels": 15
+       },
+       {
+        "day": "2026-11-25",
+        "labels": 20
+       },
+       {
+        "day": "2026-11-26",
+        "labels": 6
+       },
+       {
+        "day": "2026-11-27",
+        "labels": 9
+       },
+       {
+        "day": "2026-11-28",
+        "labels": 12
+       },
+       {
+        "day": "2026-11-29",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-30",
+        "labels": 0
+       },
+       {
+        "day": "2026-12-01",
+        "labels": 15
+       },
+       {
+        "day": "2026-12-02",
+        "labels": 20
+       }
+      ],
+      "top_disagreements": [],
+      "disagreement_sample": 0
+     }
+    ]
+   },
+   {
+    "vendor": null,
+    "assets": 0,
+    "tasks": {
+     "queued": 0,
+     "leased": 0,
+     "submitted": 0,
+     "in_review": 0,
+     "in_consensus": 0,
+     "disputed": 0,
+     "approved": 0,
+     "rejected": 0,
+     "recheck_pending": 0,
+     "cancelled": 0
+    },
+    "tasks_total": 0,
+    "approval_rate": null,
+    "agreement_rate": null,
+    "pairs_compared": 0,
+    "labels_per_day": [
+     {
+      "day": "2026-11-19",
+      "labels": 0
+     },
+     {
+      "day": "2026-11-20",
+      "labels": 0
+     },
+     {
+      "day": "2026-11-21",
+      "labels": 0
+     },
+     {
+      "day": "2026-11-22",
+      "labels": 0
+     },
+     {
+      "day": "2026-11-23",
+      "labels": 0
+     },
+     {
+      "day": "2026-11-24",
+      "labels": 0
+     },
+     {
+      "day": "2026-11-25",
+      "labels": 0
+     },
+     {
+      "day": "2026-11-26",
+      "labels": 0
+     },
+     {
+      "day": "2026-11-27",
+      "labels": 0
+     },
+     {
+      "day": "2026-11-28",
+      "labels": 0
+     },
+     {
+      "day": "2026-11-29",
+      "labels": 0
+     },
+     {
+      "day": "2026-11-30",
+      "labels": 0
+     },
+     {
+      "day": "2026-12-01",
+      "labels": 0
+     },
+     {
+      "day": "2026-12-02",
+      "labels": 0
+     }
+    ],
+    "projects": [
+     {
+      "project_id": "00000000-0000-4000-8000-000000000003",
+      "name": "Simulation",
+      "vendor": null,
+      "status": "draft",
+      "assets": 0,
+      "tasks": {
+       "queued": 0,
+       "leased": 0,
+       "submitted": 0,
+       "in_review": 0,
+       "in_consensus": 0,
+       "disputed": 0,
+       "approved": 0,
+       "rejected": 0,
+       "recheck_pending": 0,
+       "cancelled": 0
+      },
+      "tasks_total": 0,
+      "approval_rate": null,
+      "agreement_rate": null,
+      "pairs_compared": 0,
+      "labels_per_day": [
+       {
+        "day": "2026-11-19",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-20",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-21",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-22",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-23",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-24",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-25",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-26",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-27",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-28",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-29",
+        "labels": 0
+       },
+       {
+        "day": "2026-11-30",
+        "labels": 0
+       },
+       {
+        "day": "2026-12-01",
+        "labels": 0
+       },
+       {
+        "day": "2026-12-02",
+        "labels": 0
+       }
+      ],
+      "top_disagreements": [],
+      "disagreement_sample": 0
+     }
+    ]
+   }
+  ]
+ },
+ "export_request": {
+  "project_id": "00000000-0000-4000-8000-000000000001"
+ },
+ "export_jobs": {
+  "queued": {
+   "job_id": "11111111-1111-4111-8111-111111111111",
+   "project_id": "00000000-0000-4000-8000-000000000001",
+   "status": "queued",
+   "export_version": 1,
+   "created_at": "2026-12-02T10:00:00Z"
+  },
+  "running": {
+   "job_id": "11111111-1111-4111-8111-111111111111",
+   "project_id": "00000000-0000-4000-8000-000000000001",
+   "status": "running",
+   "export_version": 1,
+   "created_at": "2026-12-02T10:00:00Z",
+   "started_at": "2026-12-02T10:00:01Z",
+   "buckets_total": 4096,
+   "buckets_done": 1024,
+   "rows": 150,
+   "bytes": 61000
+  },
+  "done": {
+   "job_id": "11111111-1111-4111-8111-111111111111",
+   "project_id": "00000000-0000-4000-8000-000000000001",
+   "status": "done",
+   "export_version": 1,
+   "created_at": "2026-12-02T10:00:00Z",
+   "started_at": "2026-12-02T10:00:01Z",
+   "finished_at": "2026-12-02T10:00:07Z",
+   "buckets_total": 4096,
+   "buckets_done": 4096,
+   "rows": 412,
+   "bytes": 168000,
+   "file_name": "corpus-export-00000000-v1.jsonl",
+   "download_url": "http://127.0.0.1:16832/corpus-media/exports/00000000-0000-4000-8000-000000000001/11111111-1111-4111-8111-111111111111.jsonl?X-Amz-Expires=900",
+   "download_expires_at": "2026-12-02T10:15:07Z"
+  },
+  "failed": {
+   "job_id": "11111111-1111-4111-8111-111111111111",
+   "project_id": "00000000-0000-4000-8000-000000000001",
+   "status": "failed",
+   "export_version": 1,
+   "created_at": "2026-12-02T10:00:00Z",
+   "started_at": "2026-12-02T10:00:01Z",
+   "finished_at": "2026-12-02T10:01:30Z",
+   "buckets_total": 4096,
+   "buckets_done": 300,
+   "rows": 40,
+   "bytes": 16000,
+   "error": "interrupted: the export process stopped"
+  }
+ },
+ "export_line": {
+  "export_version": 1,
+  "project_id": "00000000-0000-4000-8000-000000000001",
+  "task_id": "22222222-aaaa-4aaa-8aaa-222222222222",
+  "asset": {
+   "asset_id": "33333333-bbbb-4bbb-8bbb-333333333333",
+   "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "width": 1920,
+   "height": 1080
+  },
+  "schema_id": "bbox",
+  "schema_version": 1,
+  "source": "original",
+  "label": {
+   "boxes": [
+    {
+     "x": 0.1,
+     "y": 0.2,
+     "w": 0.3,
+     "h": 0.4,
+     "cls": "cow"
+    }
+   ]
+  }
+ },
+ "bulk_dry_run_request": {
+  "filter": {
+   "kind": "review_reject",
+   "project_id": "00000000-0000-4000-8000-000000000001"
+  },
+  "choice": "uphold",
+  "dry_run": true
+ }
+}

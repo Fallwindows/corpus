@@ -32,6 +32,7 @@ def test_every_exception_class_maps_to_its_code():
         errors.IdempotencyConflict: "IDEMPOTENCY_CONFLICT", errors.WorkerNotAllowed: "WORKER_NOT_ALLOWED",
         errors.TooManyLeases: "TOO_MANY_LEASES", errors.InvalidPayload: "INVALID_PAYLOAD",
         errors.WrongShard: "WRONG_SHARD", errors.Unavailable: "UNAVAILABLE",
+        errors.ClassInUse: "CLASS_IN_USE", errors.NotEnoughGold: "NOT_ENOUGH_GOLD",
     }
     assert {c for c in classes.values()} == {c.value for c in errors.ErrorCode}
     for cls, code in classes.items():

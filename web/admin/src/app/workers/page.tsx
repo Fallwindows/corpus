@@ -1,140 +1,135 @@
 "use client";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { DataTable, type Column } from "@/components/DataTable";
-import { ErrorBox, Loading, NotAvailable, PageHead, StatusBadge } from "@/components/bits";
-import { WORKER_STATUSES, type WorkerStatus } from "@/lib/api";
+import { ErrorBox, PageHead, StatusBadge, TableSkeleton } from "@/components/bits";
+import { api, ApiError, WORKER_STATUSES, type WorkerStatus } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
-import { useKnownWorkers, type WorkerRow } from "@/lib/workers";
-import { countBy, shortId } from "@/lib/util";
+import { COUNTRIES, pctText, reviewerFlagged, sagaProgress, type WorkerListItem } from "@/lib/workers";
+import { formatAge } from "@/lib/util";
 
 const ATTENTION: WorkerStatus[] = ["probation", "flagged", "cut_off"];
 
 export default function WorkersPage() {
   const { t } = useI18n();
-  const { rows, loading, disputesError, reload, add, remove } = useKnownWorkers();
-  const [status, setStatus] = useState<WorkerStatus | "all">("all");
-  const [idInput, setIdInput] = useState("");
-  const [bad, setBad] = useState(false);
+  const [status, setStatus] = useState<WorkerStatus | "">("");
+  const [country, setCountry] = useState("");
+  const [flagged, setFlagged] = useState(false);
+  const [qInput, setQInput] = useState("");
+  const [q, setQ] = useState("");
+  const [rows, setRows] = useState<WorkerListItem[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [more, setMore] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [tick, setTick] = useState(0);
 
-  const counts = useMemo(() => countBy(rows.filter((r) => r.worker), (r) => r.worker!.status), [rows]);
-  const shown = useMemo(
-    () => rows.filter((r) => status === "all" || r.worker?.status === status),
-    [rows, status],
-  );
+  useEffect(() => {
+    const st = new URLSearchParams(window.location.search).get("status");
+    if (st && (WORKER_STATUSES as readonly string[]).includes(st)) setStatus(st as WorkerStatus);
+  }, []);
+  useEffect(() => { const h = setTimeout(() => setQ(qInput.trim()), 300); return () => clearTimeout(h); }, [qInput]);
 
-  const columns: Column<WorkerRow>[] = [
+  const query = useCallback((cursor?: string) => ({ status: status || undefined, country: country || undefined, flagged: flagged || undefined, q: q || undefined, limit: 50, cursor }), [status, country, flagged, q]);
+
+  useEffect(() => {
+    const c = new AbortController();
+    setLoading(true); setError(null);
+    api.workers(query(), c.signal).then(
+      (p) => { if (c.signal.aborted) return; setRows(p.items); setNext(p.next_cursor); setLoading(false); },
+      (e) => { if (c.signal.aborted) return; setError(e instanceof ApiError ? e : new ApiError(0, "NETWORK", String(e))); setLoading(false); },
+    );
+    return () => c.abort();
+  }, [query, tick]);
+
+  async function loadMore() {
+    if (!next) return;
+    setMore(true);
+    try {
+      const p = await api.workers(query(next));
+      setRows((r) => [...r, ...p.items.filter((x) => !r.some((y) => y.worker_id === x.worker_id))]);
+      setNext(p.next_cursor);
+    } catch (e) {
+      setError(e instanceof ApiError ? e : new ApiError(0, "NETWORK", String(e)));
+    } finally {
+      setMore(false);
+    }
+  }
+
+  const columns: Column<WorkerListItem>[] = [
     {
-      id: "worker",
-      header: t("col.worker"),
-      value: (r) => r.id,
-      render: (r) => (
-        <Link href={`/workers/${r.id}`} className="mono">
-          {shortId(r.id)}
-        </Link>
-      ),
-    },
-    {
-      id: "status",
-      header: t("col.status"),
-      value: (r) => (r.worker ? t(`status.${r.worker.status}`) : null),
-      render: (r) => (r.worker ? <StatusBadge status={r.worker.status} /> : <span className="muted">{r.error?.status === 404 ? t("workers.notFound") : `${r.error?.status} ${r.error?.code}`}</span>),
-    },
-    {
-      id: "flagged",
-      header: t("col.flagged"),
-      value: (r) => r.worker?.flagged ?? null,
-      render: (r) => (r.worker ? (r.worker.flagged ? <span className="flag" title={t("col.flagged")}>⚑<span className="sr-only"> {t("col.flagged")}</span></span> : "–") : "—"),
-    },
-    { id: "trial", header: t("col.trial"), value: (r) => r.worker?.trial_passes ?? null, numeric: true },
-    { id: "passed", header: t("col.passed"), value: (r) => r.worker?.checks_passed ?? null, numeric: true },
-    { id: "failed", header: t("col.failed"), value: (r) => r.worker?.checks_failed ?? null, numeric: true },
-    {
-      id: "source",
-      header: t("workers.source"),
-      value: (r) => r.source,
+      id: "name", header: t("wl.col.name"), value: (r) => r.display_name,
       render: (r) => (
         <span>
-          {t(r.source === "dispute" ? "workers.source.dispute" : "workers.source.manual")}
-          {r.source === "manual" && (
-            <button type="button" className="link-btn" onClick={() => remove(r.id)} aria-label={`${t("common.remove")} ${r.id}`}>
-              {t("common.remove")}
-            </button>
-          )}
+          <Link href={`/workers/${r.worker_id}`} className="strong">{r.display_name}</Link>
+          {r.flagged && <span className="flag" title={t("wl.flag")}> ⚑<span className="sr-only"> {t("wl.flag")}</span></span>}
+          <div className="mono small muted">{r.worker_id.slice(0, 8)}</div>
         </span>
       ),
     },
+    { id: "country", header: t("wl.col.country"), value: (r) => r.country },
+    { id: "status", header: t("wl.col.status"), value: (r) => t(`status.${r.status}`), render: (r) => <StatusBadge status={r.status} /> },
+    { id: "checks", header: t("wl.col.checks"), value: (r) => r.checks_passed + r.checks_failed, numeric: true, render: (r) => `${r.checks_passed} / ${r.checks_failed}` },
+    { id: "fail", header: t("wl.col.fail"), value: (r) => r.fail_rate, numeric: true, render: (r) => pctText(r.fail_rate, 1) },
+    {
+      id: "upheld", header: t("wl.col.upheld"), numeric: true, value: (r) => r.reviewer?.last100_upheld_rate ?? null,
+      render: (r) => r.reviewer
+        ? (reviewerFlagged(r.reviewer)
+          ? <span className="low-upheld" title={t("wl.upheldLow")} data-testid="upheld-low">⚑ {pctText(r.reviewer.last100_upheld_rate)}<span className="sr-only"> {t("wl.upheldLow")}</span></span>
+          : pctText(r.reviewer.last100_upheld_rate))
+        : "—",
+    },
+    {
+      id: "recheck", header: t("wl.col.recheck"), value: (r) => (r.saga ? sagaProgress(r.saga).pct : null), numeric: true,
+      render: (r) => { if (!r.saga) return "—"; const p = sagaProgress(r.saga); return t("wl.recheck", { done: p.done, total: p.total }); },
+    },
+    { id: "joined", header: t("wl.col.joined"), value: (r) => Date.parse(r.created_at), numeric: true, render: (r) => formatAge(r.created_at) },
   ];
 
   return (
     <>
-      <PageHead title={t("workers.title")}>
-        <button type="button" className="btn" onClick={reload}>
-          {t("common.refresh")}
-        </button>
+      <PageHead title={t("wl.title")}>
+        <button type="button" className="btn" onClick={() => setTick((n) => n + 1)}>{t("common.refresh")}</button>
       </PageHead>
-      <NotAvailable>{t("workers.na")}</NotAvailable>
-      {disputesError && <ErrorBox error={disputesError} onRetry={reload} />}
 
-      <form
-        className="row add-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const ok = add(idInput);
-          setBad(!ok);
-          if (ok) setIdInput("");
-        }}
-      >
-        <label htmlFor="wid">{t("workers.addLabel")}</label>
-        <input
-          id="wid"
-          className="mono"
-          value={idInput}
-          placeholder={t("workers.addPlaceholder")}
-          spellCheck={false}
-          aria-invalid={bad}
-          aria-describedby={bad ? "wid-err" : undefined}
-          onChange={(e) => setIdInput(e.target.value)}
-        />
-        <button type="submit" className="btn primary">
-          {t("common.add")}
-        </button>
-        {bad && (
-          <span id="wid-err" role="alert" className="err-text">
-            {t("workers.badId")}
-          </span>
-        )}
-      </form>
+      <div className="filters">
+        <label className="fld grow">
+          <span className="sr-only">{t("wl.search")}</span>
+          <input type="search" value={qInput} placeholder={t("wl.search")} onChange={(e) => setQInput(e.target.value)} data-testid="worker-search" />
+        </label>
+        <label className="fld">
+          <span className="sr-only">{t("wl.country")}</span>
+          <select value={country} onChange={(e) => setCountry(e.target.value)} data-testid="worker-country" aria-label={t("wl.country")}>
+            <option value="">{t("wl.countryAll")}</option>
+            {COUNTRIES.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </label>
+        <label className="chk"><input type="checkbox" checked={flagged} onChange={(e) => setFlagged(e.target.checked)} /> {t("wl.flaggedOnly")}</label>
+      </div>
 
       <div role="group" aria-label={t("workers.statusFilter")} className="chips">
-        <button type="button" className="chip" aria-pressed={status === "all"} onClick={() => setStatus("all")}>
-          {t("common.all")} <b>{rows.length}</b>
-        </button>
+        <button type="button" className="chip" aria-pressed={status === ""} onClick={() => setStatus("")}>{t("common.all")}</button>
         {WORKER_STATUSES.map((s) => (
-          <button
-            key={s}
-            type="button"
-            className={`chip ${ATTENTION.includes(s) && (counts[s] ?? 0) > 0 ? "attention" : ""}`}
-            aria-pressed={status === s}
-            onClick={() => setStatus(s)}
-          >
-            {t(`status.${s}`)} <b>{counts[s] ?? 0}</b>
+          <button key={s} type="button" className={`chip ${ATTENTION.includes(s) ? "attention-chip" : ""}`} aria-pressed={status === s} onClick={() => setStatus(s)} data-testid={`status-${s}`}>
+            {t(`status.${s}`)}
           </button>
         ))}
       </div>
+      <p className="muted small">{t("wl.upheldNote")}</p>
 
-      {loading && rows.length === 0 ? (
-        <Loading />
-      ) : (
-        <DataTable
-          caption={t("workers.title")}
-          columns={columns}
-          rows={shown}
-          rowKey={(r) => r.id}
-          rowClass={(r) => (r.worker && (ATTENTION.includes(r.worker.status) || r.worker.flagged) ? `row-${r.worker.status}` : undefined)}
-          initialSort={{ col: "status", dir: "asc" }}
-          empty={t("workers.empty")}
-        />
+      {error && <ErrorBox error={error} onRetry={() => setTick((n) => n + 1)} />}
+      {loading ? <TableSkeleton rows={8} /> : (
+        <>
+          <DataTable
+            caption={t("wl.title")} columns={columns} rows={rows} rowKey={(r) => r.worker_id}
+            rowClass={(r) => [ATTENTION.includes(r.status) || r.flagged ? `row-${r.status}` : "", reviewerFlagged(r.reviewer) ? "row-lowupheld" : ""].filter(Boolean).join(" ") || undefined}
+            initialSort={{ col: "joined", dir: "desc" }} empty={t("wl.empty")}
+          />
+          <div className="row">
+            <span className="muted small" role="status">{t("wl.shown", { n: rows.length })}</span>
+            {next && <button type="button" className="btn" onClick={loadMore} disabled={more} data-testid="load-more">{more ? t("common.loadingMore") : t("wl.more")}</button>}
+          </div>
+        </>
       )}
     </>
   );

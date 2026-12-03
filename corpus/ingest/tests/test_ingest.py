@@ -61,7 +61,7 @@ async def test_happy_image_and_video(env):
     (a,), (t,), ev = await counts(env, sha)
     assert (a["media_type"], a["bytes"], a["width"], a["height"]) == ("image", len(img), 96, 64)
     assert a["bucket"] == bucket_of(sha) and a["s3_key"] == f"orig/{sha}" and a["gold_answer"] is None
-    assert a["renditions"] == {"thumb": f"thumbs/{sha}.jpg"}
+    assert a["renditions"] == {"thumb": f"thumbs/{sha}.jpg", "work": f"work/{sha}.webp"}
     assert (t["kind"], t["state"], t["project_id"]) == ("label", "queued", env.project)
     assert sorted(ev) == ["AssetIngested", "TaskCreated"]
     orig = s3.get_object(Bucket=env.res["media_bucket"], Key=f"orig/{sha}")["Body"].read()
@@ -77,6 +77,11 @@ async def test_happy_image_and_video(env):
     assert va["media_type"] == "video" and (va["width"], va["height"]) == (160, 120)
     assert 1500 <= va["duration_ms"] <= 2100 and vt["state"] == "queued"
     assert f"thumbs/{vsha}.jpg" in va["renditions"]["thumb"]
+    assert "work" not in va["renditions"]          # work rendition: images only
+    work = s3.get_object(Bucket=env.res["media_bucket"], Key=f"work/{sha}.webp")
+    assert work["ContentType"] == "image/webp"
+    body = work["Body"].read()
+    assert body[:4] == b"RIFF" and body[8:12] == b"WEBP"
 
 
 async def test_thumbnail_capped_at_320(env, tmp_path):
@@ -94,6 +99,41 @@ async def test_thumbnail_capped_at_320(env, tmp_path):
     from corpus.ingest.media import probe
     pr = await probe(str(p), "image/jpeg")
     assert (pr.width, pr.height) == (320, 160)
+
+
+async def test_work_rendition_1280_long_side(env, tmp_path):
+    """decisions.md #55: work/{sha}.webp, long side 1280 (never upscaled), same orientation."""
+    import io
+    import subprocess
+    from PIL import Image
+    from corpus.ingest.media import FFMPEG, work_rendition
+    out = tmp_path / "wide.jpg"
+    subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=2000x1000",
+                    "-frames:v", "1", str(out)], check=True)
+    data = out.read_bytes()
+    assert await env.worker.process_message(put(env, "wide.jpg", data)) == Outcome.INGESTED
+    sha = hashlib.sha256(data).hexdigest()
+    (a,), _, _ = await counts(env, sha)
+    assert (a["width"], a["height"]) == (2000, 1000)
+    assert a["renditions"]["work"] == f"work/{sha}.webp"
+    w = client("s3", env.cfg).get_object(Bucket=env.res["media_bucket"],
+                                         Key=f"work/{sha}.webp")["Body"].read()
+    with Image.open(io.BytesIO(w)) as im:
+        assert im.format == "WEBP" and im.size == (1280, 640)
+    # tall and small inputs: long side capped / never upscaled
+    tall, small = tmp_path / "tall.png", tmp_path / "small.png"
+    Image.new("RGB", (900, 3000), (10, 120, 30)).save(tall)
+    Image.new("RGB", (96, 64), (10, 120, 30)).save(small)
+    assert await work_rendition(str(tall), str(tmp_path / "t.webp"))
+    assert await work_rendition(str(small), str(tmp_path / "s.webp"))
+    with Image.open(tmp_path / "t.webp") as im:
+        assert im.size == (384, 1280)
+    with Image.open(tmp_path / "s.webp") as im:
+        assert im.size == (96, 64)
+    # undecodable input: no rendition, no exception
+    junk = tmp_path / "junk.bin"
+    junk.write_bytes(b"not an image")
+    assert not await work_rendition(str(junk), str(tmp_path / "j.webp"))
 
 
 async def test_duplicate_upload_one_asset_one_task(env):
@@ -152,12 +192,12 @@ async def test_gold_manifest_metadata_and_sidecar_no_task(env):
     s3 = client("s3", env.cfg)
     d1, d2 = make_image(20), make_image(21)
     m1 = put(env, "g/1.jpg", d1, extra={"gold_answer": json.dumps(GOLD_ANSWER)})
-    s3.put_object(Bucket=env.res["vendor_bucket"], Key="g/2.jpg.gold.json", Body=json.dumps({"label": "pig"}).encode())
+    s3.put_object(Bucket=env.res["vendor_bucket"], Key="g/2.jpg.gold.json", Body=json.dumps({"cls": "pig"}).encode())
     m2 = put(env, "g/2.jpg", d2)
     assert await env.worker.process_message(msg(env.res["vendor_bucket"], "g/2.jpg.gold.json")) == Outcome.IGNORED
     assert await env.worker.process_message(m1) == Outcome.INGESTED
     assert await env.worker.process_message(m2) == Outcome.INGESTED
-    for d, ans in ((d1, GOLD_ANSWER), (d2, {"label": "pig"})):
+    for d, ans in ((d1, GOLD_ANSWER), (d2, {"cls": "pig"})):
         a, t, ev = await counts(env, hashlib.sha256(d).hexdigest())
         assert len(a) == 1 and a[0]["gold_answer"] == ans and t == [] and ev == ["AssetIngested"]
 
@@ -209,3 +249,30 @@ async def test_throughput(env):
         print(f"THROUGHPUT concurrency={conc} gold_sidecar_lookup={sidecar}: {n / dt:.1f} files/s "
               f"({n} files, {dt:.2f}s, {up['bytes'] / n:.0f} B/file)")
         assert up["bytes"] / n < 50_000
+
+
+async def test_admin_gold_upload_end_to_end(env):
+    """decisions.md #51: the gold-upload route writes the .gold.json sidecar first and returns a
+    presigned PUT signing sha256 + project_id; a PUT with exactly the returned headers is
+    ingested as a gold asset (no label task)."""
+    import httpx
+    from corpus.contracts.interfaces import GoldUploadRequest
+    from corpus.core.projects import PgProjectService
+    svc = PgProjectService(env.pools, env.cfg)
+    data = make_image(31)
+    sha = hashlib.sha256(data).hexdigest()
+    t = await svc.gold_upload(env.project, GoldUploadRequest(
+        filename="cow.JPG", content_type="image/jpeg", sha256=sha, gold_answer={"cls": "cow"}))
+    assert t.key == f"gold/{env.project}/{sha}.jpg"
+    assert t.headers == {"Content-Type": "image/jpeg", "x-amz-meta-sha256": sha,
+                         "x-amz-meta-project_id": str(env.project)}
+    side = client("s3", env.cfg).get_object(Bucket=env.res["vendor_bucket"],
+                                            Key=t.key + ".gold.json")["Body"].read()
+    assert json.loads(side) == {"cls": "cow"}
+    async with httpx.AsyncClient() as h:
+        # (LocalStack does not enforce the signed headers; S3 does: 403 without them)
+        r = await h.put(t.upload_url, content=data, headers=t.headers)
+        assert r.status_code == 200, r.text
+    assert await env.worker.process_message(msg(env.res["vendor_bucket"], t.key)) == Outcome.INGESTED
+    (a,), tasks, _ = await counts(env, sha)
+    assert a["gold_answer"] == {"cls": "cow"} and tasks == []

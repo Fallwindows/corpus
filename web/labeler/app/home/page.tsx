@@ -4,13 +4,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { useApp } from "@/components/AppProvider";
+import { FeedbackCard } from "@/components/FeedbackCard";
+import { CardSkeleton } from "@/components/Skeleton";
 import { ApiError, getMe, type WorkerStatusView } from "@/lib/api";
 import type { MsgKey } from "@/lib/i18n";
 import { KEYS, lsGet } from "@/lib/storage";
 import s from "./home.module.css";
-
-/** v0: the API does not expose the project's trial_size; behavior.md §12 default. */
-const TRIAL_SIZE = Number(process.env.NEXT_PUBLIC_TRIAL_SIZE || 100);
 
 const CAN_LABEL = new Set(["trial", "standard", "probation", "flagged", "reviewer"]);
 const TONE: Record<string, string> = {
@@ -35,9 +34,10 @@ function StatusIcon({ status }: { status: string }) {
 }
 
 export default function Home() {
-  const { t, workerId, signOut } = useApp();
+  const { t, workerId, signOut, trialSize, refreshMe } = useApp();
   const router = useRouter();
   const [me, setMe] = useState<WorkerStatusView | null>(null);
+  const TRIAL_SIZE = me?.trial_size ?? trialSize;
   const [err, setErr] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState(true);
   // Children only render after AppProvider mounts (client side), so localStorage is readable here.
@@ -47,8 +47,8 @@ export default function Home() {
     if (!workerId) return;
     setLoading(true);
     setErr(null);
-    try { setMe(await getMe(workerId)); } catch (e) { setErr(e as ApiError); } finally { setLoading(false); }
-  }, [workerId]);
+    try { setMe(await getMe(workerId)); void refreshMe(); } catch (e) { setErr(e as ApiError); } finally { setLoading(false); }
+  }, [workerId, refreshMe]);
 
   useEffect(() => { if (!workerId) router.replace("/signin"); else void load(); }, [workerId, load, router]);
   useEffect(() => { if (workerId) setOnboarded(!!lsGet(KEYS.onboarded(workerId))); }, [workerId]);
@@ -63,6 +63,8 @@ export default function Home() {
           {t("refresh")}
         </button>
       </div>
+
+      <FeedbackCard />
 
       <section className={`${s.onboarding} ${onboarded ? s.onboardingDone : ""}`} data-testid="onboarding-card" aria-labelledby="ob-title">
         <div className={s.onboardingText}>
@@ -83,7 +85,7 @@ export default function Home() {
         </Link>
       </section>
 
-      {loading && !me && <div className={`card ${s.skeleton}`} aria-busy="true">{t("loading")}</div>}
+      {loading && !me && <CardSkeleton />}
 
       {err && (
         <div className="banner banner-error stack" role="alert">
@@ -126,6 +128,12 @@ export default function Home() {
       )}
       {me && me.status === "reviewer" && (
         <Link href="/review" className="btn btn-big btn-ghost" data-testid="start-reviewing">{t("startReviewing")}</Link>
+      )}
+      {me && me.status === "reviewer" && (
+        <Link href="/calls" className="btn btn-big btn-ghost" data-testid="open-calls">{t("homeCalls")}</Link>
+      )}
+      {me && (
+        <Link href="/work" className="btn btn-big btn-ghost" data-testid="open-work">{t("homeWork")}</Link>
       )}
 
       <div className={`card ${s.who}`}>

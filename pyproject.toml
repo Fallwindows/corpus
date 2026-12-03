@@ -6,6 +6,7 @@ dependencies = [
   "fastapi>=0.115", "uvicorn[standard]>=0.30", "asyncpg>=0.30", "pydantic>=2.8",
   "redis>=5.0", "aiokafka>=0.11", "boto3>=1.35", "opensearch-py>=2.6", "httpx>=0.27",
   "orjson>=3.10", "prometheus-client>=0.20", "jsonschema>=4.23",
+  "pillow>=10.4",   # ingest work rendition (decisions.md #55)
 ]
 
 [project.optional-dependencies]

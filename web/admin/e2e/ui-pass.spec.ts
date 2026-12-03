@@ -30,7 +30,7 @@ for (const w of [400, 1280]) {
     }
     // dispute confirm step
     await page.goto(`/disputes/${DISPUTE}`);
-    await page.getByRole("button", { name: "Reject work" }).click();
+    await page.getByTestId("detail-both_wrong").click();
     await page.screenshot({ path: `${OUT}/dispute-confirm-${w}.png`, fullPage: true });
     // signed-out sign-in page
     const ctx = await browser.newContext({ viewport: { width: w, height: 700 }, storageState: { cookies: [], origins: [] } });

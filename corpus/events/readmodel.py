@@ -100,7 +100,8 @@ def _task_state(ev: EventEnvelope) -> tuple[str, str | None] | None:
     if t == "DisputeOpened":
         return "disputed", None
     if t == "DisputeResolved":
-        return ("approved" if p.get("resolution") == "approve" else "rejected"), None
+        # accept_correction approves the task with the reviewer's correction (decisions.md #53)
+        return ("rejected" if p.get("resolution") == "reject" else "approved"), None
     return None
 
 

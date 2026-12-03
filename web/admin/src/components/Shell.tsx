@@ -1,14 +1,17 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
-import { getAdminId, setAdminId, DEFAULT_ADMIN_ID } from "@/lib/api";
+import type { ReactNode } from "react";
+import { useAdminSession } from "@/lib/admin";
 import { useI18n, type Key } from "@/lib/i18n";
 
 const NAV: { href: string; key: Key }[] = [
   { href: "/", key: "nav.overview" },
+  { href: "/resolve", key: "nav.resolve" },
   { href: "/disputes", key: "nav.disputes" },
+  { href: "/projects", key: "nav.projects" },
   { href: "/workers", key: "nav.workers" },
+  { href: "/progress", key: "nav.progress" },
   { href: "/routing", key: "nav.routing" },
 ];
 
@@ -16,13 +19,17 @@ export function Shell({ children }: { children: ReactNode }) {
   const { t, lang, setLang } = useI18n();
   const path = usePathname();
   const signin = path === "/signin";
-  const [adminId, setId] = useState(DEFAULT_ADMIN_ID);
-  useEffect(() => setId(getAdminId()), []);
+  const bare = path === "/resolve" || path.startsWith("/resolve/"); // Rapid Resolve owns the whole screen
+  const { admin, ready } = useAdminSession();
+  // pages read the admin id (X-Worker-Id) when they load, so they wait for the session
+  const body = ready || signin ? children : null;
+
+  if (bare) return <main id="main" className="rr-root">{body}</main>;
 
   return (
     <>
       <a href="#main" className="skip">
-        Skip to content
+        {t("shell.skip")}
       </a>
       <header className="topbar">
         <Link href="/" className="brand" aria-label={t("appName")}>
@@ -46,20 +53,11 @@ export function Shell({ children }: { children: ReactNode }) {
           </ul>
         </nav>
         <div className="top-tools">
-          <label className="inline">
-            <span className="sr-only">{t("admin.id")}</span>
-            <input
-              className="mono id-input"
-              value={adminId}
-              spellCheck={false}
-              title={t("admin.id")}
-              aria-label={t("admin.id")}
-              onChange={(e) => {
-                setId(e.target.value);
-                setAdminId(e.target.value.trim());
-              }}
-            />
-          </label>
+          {admin && (
+            <span className="who" data-testid="signed-in-as" title={admin.worker_id}>
+              {t("admin.signedInAs")} <b>{admin.username}</b>
+            </span>
+          )}
           <div role="group" aria-label={t("lang.label")} className="seg">
             {(["en", "es"] as const).map((l) => (
               <button key={l} type="button" aria-pressed={lang === l} onClick={() => setLang(l)}>
@@ -70,7 +68,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
         </>)}
       </header>
-      <main id="main">{children}</main>
+      <main id="main">{body}</main>
     </>
   );
 }

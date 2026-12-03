@@ -1,5 +1,8 @@
 .editor { display: flex; flex-direction: column; gap: 12px; }
 
+.panning { cursor: grabbing; }
+.passive { pointer-events: none; }
+
 .overlay {
   position: absolute;
   inset: 0;
@@ -14,29 +17,17 @@
 .hint { margin: 0; font-size: .85rem; color: var(--secondary); text-align: center; text-wrap: pretty; }
 
 .classes { border: 0; padding: 0; margin: 0; min-width: 0; }
-.legend { font-weight: 600; font-size: .95rem; margin-bottom: 8px; padding: 0; }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.chip {
-  display: inline-flex; align-items: center; gap: 8px;
-  min-height: 44px; padding: 0 16px;
-  border: 1px solid #C4C4C4; border-radius: 999px;
-  background: var(--white); color: var(--ink); box-shadow: var(--shadow);
-  font: inherit; font-size: .95rem; font-weight: 500; cursor: pointer;
-  transition: background var(--motion), border-color var(--motion), color var(--motion);
-}
-.chip:hover { border-color: var(--blue); }
-.chip:focus-visible { border-radius: 999px; }
-.chipOn { border-color: var(--blue); background: var(--tint); color: #1E2F86; box-shadow: inset 0 0 0 1px var(--blue); }
+/* Phones: one swipeable row of chips in the dock (thumb zone); desktop: wrap in the side column. */
+.chips { display: flex; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; padding: 2px 2px 4px; scroll-snap-type: x proximity; }
+.chips::-webkit-scrollbar { display: none; }
+.chips > * { scroll-snap-align: start; }
+@media (min-width: 900px) { .chips { flex-wrap: wrap; overflow: visible; } }
 .swatch { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgb(0 0 0 / .35); flex: none; }
-.kbd {
-  display: none; font: 500 .72rem ui-monospace, monospace; color: var(--secondary);
-  border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; background: var(--surface);
-}
-@media (hover: hover) and (pointer: fine) { .kbd { display: inline; } }
 
 .listHead { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 4px; }
 .h3 { margin: 4px 0; font-size: 1rem; font-weight: 600; }
 .tools { display: flex; gap: 8px; }
+.tools :global(.btn) { gap: 6px; min-height: 48px; }
 
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .item { display: flex; align-items: stretch; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--white); overflow: hidden; }
@@ -50,7 +41,7 @@ span.itemMain { cursor: default; }
 .itemDel {
   display: inline-grid; place-items: center;
   min-width: 52px; border: 0; border-left: 1px solid var(--border); background: none;
-  color: var(--danger); font-size: 1.05rem; cursor: pointer;
+  color: var(--danger); cursor: pointer;
 }
 .itemDel:hover { background: var(--danger-tint); }
 .itemDel:focus-visible { outline-offset: -3px; }

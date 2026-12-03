@@ -15,6 +15,8 @@ class ErrorCode(StrEnum):
     INVALID_PAYLOAD = "INVALID_PAYLOAD"
     WRONG_SHARD = "WRONG_SHARD"      # internal only; router retries
     UNAVAILABLE = "UNAVAILABLE"      # shard/identity unreachable; client may retry same key
+    CLASS_IN_USE = "CLASS_IN_USE"    # project class still named by labels (decisions.md #51)
+    NOT_ENOUGH_GOLD = "NOT_ENOUGH_GOLD"  # reinstate to trial: too few unseen gold assets (decisions.md #70)
 
 
 HTTP_STATUS: dict[ErrorCode, int] = {
@@ -28,6 +30,8 @@ HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.INVALID_PAYLOAD: 422,
     ErrorCode.WRONG_SHARD: 503,
     ErrorCode.UNAVAILABLE: 503,
+    ErrorCode.CLASS_IN_USE: 409,
+    ErrorCode.NOT_ENOUGH_GOLD: 409,
 }
 
 
@@ -54,3 +58,5 @@ class TooManyLeases(CorpusError): code = ErrorCode.TOO_MANY_LEASES
 class InvalidPayload(CorpusError): code = ErrorCode.INVALID_PAYLOAD
 class WrongShard(CorpusError): code = ErrorCode.WRONG_SHARD
 class Unavailable(CorpusError): code = ErrorCode.UNAVAILABLE
+class ClassInUse(CorpusError): code = ErrorCode.CLASS_IN_USE
+class NotEnoughGold(CorpusError): code = ErrorCode.NOT_ENOUGH_GOLD

@@ -9,3 +9,6 @@ reports/video/frames/
 .worktrees/
 .claude/
 .vercel
+
+# local mode (scripts/local.sh): per-install sign-in secret
+/.env.local

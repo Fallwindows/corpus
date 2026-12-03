@@ -90,7 +90,7 @@ p { margin: 0; text-wrap: pretty; }
 .btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 .btn:disabled:hover { background: var(--blue); border-color: var(--blue); }
 .btn-big { min-height: 56px; font-size: 1.08rem; width: 100%; }
-.btn-ghost { background: var(--white); color: var(--ink); border-color: #D4D4D4; box-shadow: var(--shadow); min-height: 44px; padding: 0 18px; }
+.btn-ghost { background: var(--white); color: var(--ink); border-color: #D4D4D4; box-shadow: var(--shadow); min-height: 48px; padding: 0 18px; }
 .btn-ghost:hover, .btn-ghost:disabled:hover { background: var(--surface); border-color: #BDBDBD; }
 .btn-ghost.btn-big { min-height: 56px; }
 .btn-danger { background: var(--danger); border-color: var(--danger); color: var(--white); }

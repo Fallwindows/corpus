@@ -8,6 +8,9 @@ bbox@1      {"boxes": [{"x": 10, "y": 20, "w": 30.5, "h": 40, "cls": "cow"}, ...
             `boxes` may be empty (nothing to label). At most 1000 boxes. No extra keys.
 classify@1  {"cls": "healthy"}
             Exactly one class label (non-empty string, <= 200 chars). No extra keys.
+classify@2  {"tags": ["healthy", "calf"]}
+            Multi-tag classification: 1..50 distinct class labels (each as for classify@1).
+            No extra keys. Compared with `tags_jaccard` (decisions.md #48).
 segment@1   {"segments": [{"start_ms": 0, "end_ms": 1500, "label": "grazing"}, ...]}
             Video time segments in integer milliseconds; start_ms >= 0, end_ms > start_ms.
             `segments` may be empty. At most 1000 segments. No extra keys.
@@ -19,6 +22,10 @@ freeform@1  {"text": "free text answer"}
 anything Postgres jsonb cannot store or that would break hashing: NUL characters in any string
 or key, non-finite floats (NaN/Infinity), integers outside +-2**53, nesting deeper than 32.
 Coordinates are bounded by MAX_COORD, times by MAX_MS.
+
+`validate_for_project(project, payload)` adds the project's own rules on top (call it AFTER
+`validate_payload`): every class a payload names must be one of `project.classes` ids (when the
+project defines classes), and a single-choice project (`multi_label` false) gets exactly one tag.
 """
 from __future__ import annotations
 
@@ -29,6 +36,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from corpus.common.errors import InvalidPayload
+from corpus.contracts.interfaces import ProjectConfig
 
 _CLS = {"type": "string", "minLength": 1, "maxLength": 200}
 MAX_COORD = 1_000_000          # pixels; far beyond any real image
@@ -60,6 +68,13 @@ SCHEMAS: dict[tuple[str, int], dict[str, Any]] = {
         "required": ["cls"],
         "additionalProperties": False,
         "properties": {"cls": _CLS},
+    },
+    ("classify", 2): {
+        "type": "object",
+        "required": ["tags"],
+        "additionalProperties": False,
+        "properties": {"tags": {"type": "array", "minItems": 1, "maxItems": 50,
+                                "uniqueItems": True, "items": _CLS}},
     },
     ("segment", 1): {
         "type": "object",
@@ -142,3 +157,86 @@ def validate_payload(schema_id: str, version: int, payload: Any) -> None:
             if seg["end_ms"] <= seg["start_ms"]:
                 raise InvalidPayload(f"segment@{version} payload invalid at segments/{i}: "
                                      "end_ms must be > start_ms")
+
+
+def payload_classes(schema_id: str, payload: Any) -> list[tuple[str, str]]:
+    """(path, class id) for every class a schema-valid payload names, in payload order."""
+    if schema_id == "bbox":
+        return [(f"boxes/{i}/cls", b["cls"]) for i, b in enumerate(payload["boxes"])]
+    if schema_id == "segment":
+        return [(f"segments/{i}/label", s["label"]) for i, s in enumerate(payload["segments"])]
+    if schema_id == "classify":
+        if "tags" in payload:
+            return [(f"tags/{i}", t) for i, t in enumerate(payload["tags"])]
+        return [("cls", payload["cls"])]
+    return []
+
+
+def validate_for_project(project: ProjectConfig, payload: Any) -> None:
+    """Project rules on a payload that already passed `validate_payload` for the project's schema
+    (decisions.md #48). Raises InvalidPayload. Used on submit, on review fixes and on gold ingest.
+
+    * classes: when the project defines classes, every class the payload names must be one of
+      their ids (an empty class list accepts any class, as before the UI stage).
+    * single choice: a classify@2 project without `multi_label` accepts exactly one tag.
+    """
+    where = f"{project.schema_id}@{project.schema_version}"
+    if project.classes:
+        allowed = {c.id for c in project.classes}
+        for path, cls in payload_classes(project.schema_id, payload):
+            if cls not in allowed:
+                raise InvalidPayload(f"{where} payload invalid at {path}: {cls!r} is not a class "
+                                     "of this project")
+    if (project.schema_id, project.schema_version) == ("classify", 2) and not project.multi_label:
+        if len(payload["tags"]) != 1:
+            raise InvalidPayload(f"{where} payload invalid at tags: this project is single-choice "
+                                 "(exactly one tag)")
+
+
+def check_project_config(project: ProjectConfig) -> None:
+    """Config rules `create_project` enforces (raises InvalidPayload): the schema exists, and
+    `multi_label` matches the classification schema (classify@1 single, classify@2 multi)."""
+    key = (project.schema_id, project.schema_version)
+    if key not in SCHEMAS:
+        raise InvalidPayload(f"unknown task schema {key[0]}@{key[1]}")
+    if key == ("classify", 1) and project.multi_label:
+        raise InvalidPayload("classify@1 is single-choice: multi_label must be false")
+    if key == ("classify", 2) and not project.multi_label:
+        raise InvalidPayload("classify@2 is multi-tag: multi_label must be true")
+    if project.multi_label and project.schema_id != "classify":
+        raise InvalidPayload("multi_label applies to classification projects only")
+    for cid in project.class_examples:
+        if project.classes and cid not in {c.id for c in project.classes}:
+            raise InvalidPayload(f"class_examples names unknown class {cid!r}")
+
+
+# The comparer each schema is scored with (an admin-created project may not pick another one:
+# the comparers are written against these payload shapes).
+DEFAULT_COMPARER: dict[tuple[str, int], str] = {
+    ("bbox", 1): "bbox_iou",
+    ("classify", 1): "classify_exact",
+    ("classify", 2): "tags_jaccard",
+    ("segment", 1): "segment_overlap",
+    ("freeform", 1): "freeform_exact",
+}
+
+
+def class_containment(schema_id: str, schema_version: int, cls: str) -> dict[str, Any] | None:
+    """A jsonb containment pattern (`payload @> pattern`) matching any payload of the schema that
+    names class `cls`; None for schemas without classes (freeform)."""
+    if schema_id == "bbox":
+        return {"boxes": [{"cls": cls}]}
+    if schema_id == "segment":
+        return {"segments": [{"label": cls}]}
+    if (schema_id, schema_version) == ("classify", 1):
+        return {"cls": cls}
+    if (schema_id, schema_version) == ("classify", 2):
+        return {"tags": [cls]}
+    return None
+
+
+def fix_allowed(project: ProjectConfig) -> bool:
+    """Reviewers may submit a corrected label (Fix) except on single-choice classification, where
+    every fix would be a major one (classify_exact scores 1 or 0): there a reviewer approves or
+    rejects, and a reject names the correct class (decisions.md #47)."""
+    return (project.schema_id, project.schema_version) != ("classify", 1)

@@ -6,7 +6,7 @@ import re
 from uuid import UUID
 
 _SHA_RE = re.compile(r"[0-9a-f]{64}")
-_REF_RE = re.compile(r"[td][0-9a-f]{35}")
+_REF_RE = re.compile(r"[tdc][0-9a-f]{35}")
 
 N_BUCKETS = 4096
 
@@ -47,6 +47,16 @@ def dispute_ref(bucket: int, dispute_id: UUID) -> str:
 
 def parse_dispute_ref(ref: str) -> tuple[int, UUID]:
     return _parse("d", ref)
+
+
+def card_ref(bucket: int, key: UUID) -> str:
+    """Decision card ref (decisions.md #57): `c` + bucket + the card key, which is the dispute's
+    `ref_id` (pair / review) or, when that is NULL (gold), the dispute id."""
+    return _ref("c", bucket, key)
+
+
+def parse_card_ref(ref: str) -> tuple[int, UUID]:
+    return _parse("c", ref)
 
 
 def unit_hash(data: bytes) -> float:

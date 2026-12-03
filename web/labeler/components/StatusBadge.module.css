@@ -1,0 +1,10 @@
+.badge { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px 0 8px; border-radius: 999px; font-weight: 650; font-size: .88rem; border: 2px solid; white-space: nowrap; }
+.ic { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; color: var(--white); flex: none; }
+.approved, .gold_pass { background: var(--ok-tint); border-color: #9FD3B0; color: #14532B; }
+.approved .ic, .gold_pass .ic { background: var(--ok); }
+.in_review { background: var(--tint); border-color: #C9D1F4; color: #1E2F86; border-style: dotted; }
+.in_review .ic { background: var(--blue); }
+.corrected { background: var(--warn-tint); border-color: var(--warn-line); color: var(--warn-ink); border-style: dashed; }
+.corrected .ic { background: #8A5A00; }
+.rejected, .gold_fail { background: var(--danger-tint); border-color: #E8A39B; color: #7A1A10; }
+.rejected .ic, .gold_fail .ic { background: var(--danger); }

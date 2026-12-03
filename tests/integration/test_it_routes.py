@@ -158,7 +158,8 @@ async def test_submit_200(stack):
     _, w, lease = await leased(stack)
     r = await stack.submit(w, lease, COW)
     assert r.status_code == 200
-    assert set(r.json()) == {"label_id", "task_ref", "next_state"}
+    assert set(r.json()) == {"label_id", "task_ref", "next_state", "late"}
+    assert r.json()["late"] is False
 
 
 async def test_submit_403_when_status_changed_to_cut_off(stack):

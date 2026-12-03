@@ -163,7 +163,7 @@ async def test_ingest_worker_assets_are_claimable_through_the_api(stack):
         async with httpx.AsyncClient() as c:
             resp = await c.get(l["asset"]["thumb_url"])
         assert resp.status_code == 200 and resp.content[:2] == b"\xff\xd8"
-    assert GOLD_ANSWER == {"label": "cow"}
+    assert GOLD_ANSWER == {"cls": "cow"}
 
 
 # --------------------------------------------------------------------------- ladder sagas

@@ -3,7 +3,16 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 
 export type Lang = "en" | "es";
 
+import { rapidEn, rapidEs } from "./i18n-rapid";
+import { projectsEn, projectsEs } from "./i18n-projects";
+import { workersEn, workersEs } from "./i18n-workers";
+import { progressEn, progressEs } from "./i18n-progress";
+
 const en = {
+  ...rapidEn,
+  ...projectsEn,
+  ...workersEn,
+  ...progressEn,
   appName: "Corpus Admin",
   "nav.overview": "Overview",
   "nav.disputes": "Disputes",
@@ -63,8 +72,8 @@ const en = {
   "overview.openDisputes": "Open disputes",
   "overview.oldest": "Oldest open dispute",
   "overview.byKind": "Open disputes by kind",
-  "overview.workers": "Workers known to this dashboard, by status",
-  "overview.workersNote": "API v0 has no worker listing, so this counts only workers seen on open disputes or added by hand.",
+  "overview.workers": "Workers by status",
+  "overview.workersNote": "Counted over the newest 200 workers only; open the list for the rest.",
   "overview.routing": "Shard routing",
   "overview.shards": "Shards",
   "overview.totalBuckets": "Buckets",
@@ -142,6 +151,10 @@ const en = {
 export type Key = keyof typeof en;
 
 const es: Record<Key, string> = {
+  ...rapidEs,
+  ...projectsEs,
+  ...workersEs,
+  ...progressEs,
   appName: "Corpus Admin",
   "nav.overview": "Resumen",
   "nav.disputes": "Disputas",
@@ -166,7 +179,7 @@ const es: Record<Key, string> = {
   "common.opensIn": "Abrir",
   "common.add": "Añadir",
   "common.remove": "Quitar",
-  "err.forbidden": "La API rechazó la solicitud (403). Revise el ID de trabajador admin.",
+  "err.forbidden": "La API rechazó la solicitud (403). Tu sesión no tiene permiso de admin.",
   "err.unavailable": "El servicio no está disponible por ahora. Reintentar puede ayudar.",
   "err.network": "No se puede contactar con la API.",
   "kind.consensus_disagreement": "Desacuerdo de doble etiquetado",
@@ -201,8 +214,8 @@ const es: Record<Key, string> = {
   "overview.openDisputes": "Disputas abiertas",
   "overview.oldest": "Disputa abierta más antigua",
   "overview.byKind": "Disputas abiertas por tipo",
-  "overview.workers": "Trabajadores conocidos por este panel, por estado",
-  "overview.workersNote": "La API v0 no lista trabajadores; solo se cuentan los vistos en disputas abiertas o añadidos a mano.",
+  "overview.workers": "Trabajadores por estado",
+  "overview.workersNote": "Se cuentan solo los 200 trabajadores más recientes; abre la lista para ver el resto.",
   "overview.routing": "Enrutamiento de shards",
   "overview.shards": "Shards",
   "overview.totalBuckets": "Buckets",
@@ -235,20 +248,20 @@ const es: Record<Key, string> = {
   "detail.retrying": "Servicio no disponible, reintentando con la misma solicitud ({n}/{max}) en {s}s…",
   "detail.resolved": "Resuelta: la tarea ahora está {state}.",
   "detail.resolvedReplay": "Resuelta (el intento anterior ya se había aplicado): la tarea ahora está {state}.",
-  "detail.alreadyResolved": "Alguien ya resolvió esta disputa (409). Recargue la cola.",
-  "detail.conflict": "Conflicto de idempotencia (409): la clave de esta acción ya se usó con otra solicitud. Recargue e inténtelo de nuevo.",
+  "detail.alreadyResolved": "Alguien ya resolvió esta disputa (409). Recarga la cola.",
+  "detail.conflict": "Conflicto de idempotencia (409): la clave de esta acción ya se usó con otra solicitud. Recarga e inténtalo de nuevo.",
   "detail.unavailable": "Sigue sin estar disponible tras varios intentos. Que sepamos, nada cambió; «Reintentar» reenvía la misma solicitud de forma segura.",
   "detail.tryAgain": "Reintentar (misma solicitud)",
   "detail.backToQueue": "Volver a la cola",
   "detail.openLabeler": "Abrir etiquetador",
   "workers.title": "Trabajadores",
-  "workers.na": "La API v0 no tiene endpoint para listar trabajadores. Esta tabla muestra los vistos en disputas abiertas más los IDs que añada abajo; cada fila se lee con GET /v1/workers/me actuando como ese trabajador.",
+  "workers.na": "La API v0 no tiene endpoint para listar trabajadores. Esta tabla muestra los vistos en disputas abiertas más los IDs que añadas abajo; cada fila se lee con GET /v1/workers/me actuando como ese trabajador.",
   "workers.statusFilter": "Estado",
   "workers.addLabel": "Buscar un trabajador por ID",
   "workers.addPlaceholder": "uuid del trabajador",
   "workers.badId": "Eso no es un UUID válido.",
   "workers.notFound": "Trabajador no encontrado",
-  "workers.empty": "Aún no hay trabajadores. Añada un ID arriba.",
+  "workers.empty": "Aún no hay trabajadores. Añade un ID arriba.",
   "workers.source.dispute": "en una disputa",
   "workers.source.manual": "añadido",
   "workers.source": "Origen",

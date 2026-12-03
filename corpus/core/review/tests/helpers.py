@@ -95,11 +95,21 @@ async def shard_pool(pools: Pools, router: FakeRouter, bucket: int) -> asyncpg.P
 async def seed_review(pools: Pools, router: FakeRouter, *, bucket: int, labeler: UUID, reviewer: UUID,
                       kind: str = "review", parent_kind: str = "label", paid: bool | None = None,
                       lease_version: int = 3, lease_offset_s: int = 600,
-                      excluded: list[UUID] | None = None, review_state: str = "leased") -> Seed:
+                      excluded: list[UUID] | None = None, review_state: str = "leased",
+                      project: Any = None, payload: dict | None = None) -> Seed:
     """asset + parent task (in_review / recheck_pending) with its label + a review/recheck task leased
-    to `reviewer`. For rechecks the parent was already approved and (by default) paid."""
+    to `reviewer`. For rechecks the parent was already approved and (by default) paid.
+    `project` (a ProjectConfig) is inserted into identity.projects and used for the rows (review
+    fixes need it); otherwise the project id has no projects row and the label is classify@1
+    {"cls": "cow"}. `payload` overrides the label payload (schema = the project's)."""
     pool = await shard_pool(pools, router, bucket)
     project_id, asset_id = uuid.uuid4(), uuid.uuid4()
+    schema = ("classify", 1)
+    if project is not None:
+        from corpus.common.projects import create_project
+        await create_project(pools.identity, project)
+        project_id, schema = project.project_id, (project.schema_id, project.schema_version)
+    label_payload = payload if payload is not None else {"cls": "cow"}
     parent_id, review_task_id, label_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     parent_state = "in_review" if kind == "review" else "recheck_pending"
     if paid is None:
@@ -116,8 +126,8 @@ async def seed_review(pools: Pools, router: FakeRouter, *, bucket: int, labeler:
         await conn.execute(
             "INSERT INTO label_versions (label_id, task_id, bucket, asset_id, project_id, worker_id, "
             "lease_version, schema_id, schema_version, payload, idempotency_key) "
-            "VALUES ($1,$2,$3,$4,$5,$6,1,'classify',1,$7,'lbl-key')",
-            label_id, parent_id, bucket, asset_id, project_id, labeler, {"cls": "cow"})
+            "VALUES ($1,$2,$3,$4,$5,$6,1,$8,$9,$7,'lbl-key')",
+            label_id, parent_id, bucket, asset_id, project_id, labeler, label_payload, *schema)
         if paid:
             await conn.execute(
                 "INSERT INTO work_ledger (entry_id, bucket, task_id, worker_id, entry_type) "
@@ -185,3 +195,49 @@ async def events_for(pool: asyncpg.Pool, *ids: UUID) -> list[asyncpg.Record]:
 def assert_payload_shape(event_type: str, payload: dict[str, Any]) -> None:
     assert event_type in EVENTS["events"], event_type
     assert set(payload) == set(EVENTS["events"][event_type]), (event_type, sorted(payload))
+
+
+async def seed_pair(pools: Pools, router: FakeRouter, *, bucket: int, w1: UUID, w2: UUID,
+                    project: Any = None, p1: dict | None = None, p2: dict | None = None,
+                    both_disputes: bool = True) -> Seed:
+    """A blind pair that disagreed: two disputed label tasks of one asset, their labels, the
+    consensus_pairs row and one open dispute per task (ref_id = pair_id), as the engine writes them."""
+    pool = await shard_pool(pools, router, bucket)
+    project_id, asset_id, pair_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    schema = ("classify", 1)
+    if project is not None:
+        from corpus.common.projects import create_project
+        await create_project(pools.identity, project)
+        project_id, schema = project.project_id, (project.schema_id, project.schema_version)
+    t1, t2, l1, l2, d1, d2 = (uuid.uuid4() for _ in range(6))
+    async with pool.acquire() as conn, conn.transaction():
+        await conn.execute(
+            "INSERT INTO assets (asset_id, sha256, bucket, project_id, s3_key, media_type, bytes, "
+            "width, height) VALUES ($1,$2,$3,$4,'k','image',10,640,480)", asset_id, sha_in_bucket(bucket),
+            bucket, project_id)
+        for tid, lid, w, payload in ((t1, l1, w1, p1 or {"cls": "cow"}), (t2, l2, w2, p2 or {"cls": "calf"})):
+            await conn.execute(
+                "INSERT INTO tasks (task_id, bucket, asset_id, project_id, kind, state, parent_task_id) "
+                "VALUES ($1,$2,$3,$4,$5,'disputed',$6)", tid, bucket, asset_id, project_id,
+                "label" if tid == t1 else "double_label", None if tid == t1 else t1)
+            await conn.execute(
+                "INSERT INTO label_versions (label_id, task_id, bucket, asset_id, project_id, worker_id, "
+                "lease_version, schema_id, schema_version, payload, idempotency_key) "
+                "VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,$9,'lbl-key')", lid, tid, bucket, asset_id, project_id,
+                w, *schema, payload)
+        await conn.execute(
+            "INSERT INTO consensus_pairs (pair_id, bucket, asset_id, first_task_id, second_task_id, "
+            "first_label_id, second_label_id, first_worker_id, second_worker_id, score, agreed, comparer) "
+            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0.5,false,'x@1')", pair_id, bucket, asset_id, t1, t2, l1, l2, w1, w2)
+        await conn.execute(
+            "INSERT INTO disputes (dispute_id, bucket, asset_id, task_id, kind, ref_id, project_id) "
+            "VALUES ($1,$2,$3,$4,'consensus_disagreement',$5,$6)", d1, bucket, asset_id, t1, pair_id, project_id)
+        if both_disputes:
+            await conn.execute(
+                "INSERT INTO disputes (dispute_id, bucket, asset_id, task_id, kind, ref_id, project_id) "
+                "VALUES ($1,$2,$3,$4,'consensus_disagreement',$5,$6)", d2, bucket, asset_id, t2, pair_id,
+                project_id)
+    from corpus.common.ids import card_ref, dispute_ref
+    return Seed(bucket=bucket, pair_id=pair_id, project_id=project_id, asset_id=asset_id, t1=t1, t2=t2,
+                l1=l1, l2=l2, d1=d1, d2=d2, dref1=dispute_ref(bucket, d1), dref2=dispute_ref(bucket, d2),
+                card_ref=card_ref(bucket, pair_id), w1=w1, w2=w2, pool=pool)

@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { sendEntry } from "@/lib/api";
+import { getMe, sendEntry, setTimezone, type WorkerStatusView } from "@/lib/api";
 import { detectLang, format, messages, type Lang, type MsgKey } from "@/lib/i18n";
 import { IdbStore } from "@/lib/idbStore";
 import { MemoryStore, Outbox, type Outcome, type OutboxStore } from "@/lib/outbox";
@@ -26,7 +26,19 @@ interface Ctx {
   toasts: Toast[];
   toast: (kind: Toast["kind"], text: string) => void;
   dismiss: (id: number) => void;
+  /** Saved answers the server later refused: shown until dismissed ("Not accepted: why"). */
+  refused: Refused[];
+  dismissRefused: (id: number) => void;
+  /** /me: status, trial size, today's counts, unseen feedback (null until loaded, or offline on first open) */
+  me: WorkerStatusView | null;
+  refreshMe: () => Promise<WorkerStatusView | null>;
+  /** the project's trial size from /me, cached for offline; a default until the first answer */
+  trialSize: number;
 }
+
+const DEFAULT_TRIAL_SIZE = 100;
+
+export interface Refused { id: number; code: string; message: string }
 
 const AppCtx = createContext<Ctx | null>(null);
 
@@ -51,12 +63,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState(0);
   const [online, setOnline] = useState(true);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [refused, setRefused] = useState<Refused[]>([]);
+  const [me, setMe] = useState<WorkerStatusView | null>(null);
+  const [trialCached, setTrialCached] = useState<number | null>(null);
   const toastId = useRef(0);
   const outbox = useMemo(() => new Outbox(makeStore(), sendEntry), []);
 
   const langRef = useRef<Lang>("en");
   langRef.current = lang;
   const t = useCallback((k: MsgKey, vars?: Record<string, string | number>) => format(messages[lang][k], vars), [lang]);
+
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const toast = useCallback((kind: Toast["kind"], text: string) => {
     const id = ++toastId.current;
@@ -77,6 +95,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
 
+  // /me: counters for the header, the real trial size, and the one-time timezone.
+  const meBusy = useRef(false);
+  const refreshMe = useCallback(async (): Promise<WorkerStatusView | null> => {
+    if (!workerId || meBusy.current) return null;
+    meBusy.current = true;
+    try {
+      const m = await getMe(workerId);
+      setMe(m);
+      if (typeof m.trial_size === "number") { lsSet(KEYS.trialSize(workerId), String(m.trial_size)); setTrialCached(m.trial_size); }
+      // Set once, from the browser, when the server has none. (Never decided from a local flag.)
+      if (m.timezone === null) {
+        try {
+          const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+          if (tz) { await setTimezone(workerId, tz); setMe((cur) => (cur ? { ...cur, timezone: tz } : cur)); }
+        } catch { /* try again on the next refresh */ }
+      }
+      return m;
+    } catch { return null; } finally { meBusy.current = false; }
+  }, [workerId]);
+  useEffect(() => {
+    setMe(null);
+    if (!workerId) return;
+    const c = Number(lsGet(KEYS.trialSize(workerId)));
+    setTrialCached(Number.isFinite(c) && c > 0 ? c : null);
+    void refreshMe();
+  }, [workerId, refreshMe]);
+
   const refreshPending = useCallback(async () => {
     try { setPending((await outbox.pending(workerId ?? undefined)).length); } catch { /* ignore */ }
   }, [outbox, workerId]);
@@ -87,10 +132,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!mounted) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
-    const offChange = outbox.onChange(() => { void refreshPending(); });
+    let meTimer: ReturnType<typeof setTimeout> | undefined;
+    const offChange = outbox.onChange(() => {
+      void refreshPending();
+      // counters in the header follow what was just sent (throttled)
+      if (!meTimer) meTimer = setTimeout(() => { meTimer = undefined; void refreshMe(); }, 1500);
+    });
     const offOutcome = outbox.onOutcome((o: Outcome) => {
-      const m = messages[langRef.current];
-      if (o.type === "failed") toast("error", `${m.syncFailed} (${o.code}).`);
+      if (o.type === "done") {
+        if (o.late) toast("ok", `${tRef.current("resultLate")}. ${tRef.current("resultLateBody")}`);
+        void refreshMe();
+      }
+      if (o.type === "failed") {
+        const id = ++toastId.current;
+        setRefused((rs) => [...rs.slice(-4), { id, code: o.code, message: o.message }]);
+      }
     });
     const tick = async () => {
       if (stopped) return;
@@ -110,12 +166,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       stopped = true;
       if (timer) clearTimeout(timer);
+      if (meTimer) clearTimeout(meTimer);
       offChange(); offOutcome();
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [mounted, outbox, refreshPending, toast]);
+  }, [mounted, outbox, refreshPending, refreshMe, toast]);
 
   // Service worker (production builds only; never caches /api or media).
   useEffect(() => {
@@ -151,6 +208,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     toasts,
     toast,
     dismiss,
+    refused,
+    dismissRefused: (id) => setRefused((rs) => rs.filter((r) => r.id !== id)),
+    me,
+    refreshMe,
+    trialSize: me?.trial_size ?? trialCached ?? DEFAULT_TRIAL_SIZE,
   };
 
   return (

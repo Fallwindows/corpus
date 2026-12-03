@@ -10,8 +10,12 @@ the cluster is quiesced (leases expired + swept, outbox relayed, ladder fed, sag
 full invariant checker must report zero violations.
 
 Rules: claim (labeler / reviewer), submit (valid / invalid payload / replay / conflicting replay /
-stale token), release, expire (+ sweep), review approve/reject, admin resolve, ladder event
-delivery (duplicated + reordered), bucket move between shards mid-run (real rebalancer).
+stale token), late submit (an expired lease nobody took, <= 30 min old: success, version + 1;
+older: LEASE_EXPIRED / INVALID_STATE), release, skip (release + exclusion for good), expire (+ sweep), review approve/reject, review fix (minor = same text,
+major = other text, freeform_exact) + its preview, admin resolve incl. accept_correction (only on a
+dispute carrying a correction, else INVALID_PAYLOAD), decision-card resolve (every dispute behind
+the card moves together, decisions.md #57), ladder event delivery (duplicated +
+reordered), bucket move between shards mid-run (real rebalancer).
 """
 from __future__ import annotations
 
@@ -30,8 +34,9 @@ from hypothesis.stateful import (RuleBasedStateMachine, initialize, invariant, p
 
 from corpus.common.errors import CorpusError
 from corpus.common.ids import parse_dispute_ref, parse_task_ref
-from corpus.contracts.interfaces import (ClaimRequest, Decision, ResolveRequest, ReviewRequest,
-                                         Role, SubmitRequest, WorkerStatus)
+from corpus.contracts.interfaces import (ClaimRequest, Decision, PreviewFixRequest, Resolution,
+                                         ResolveRequest, ReviewDecision, ReviewRequest, Role,
+                                         SubmitRequest, WorkerStatus)
 from tests.invariants.check import check
 from tests.invariants.harness import (Pump, expire_leases, make_env, new_project, new_workers,
                                       relay_all, seed_tasks, sweep_all, write_metrics)
@@ -77,6 +82,9 @@ class T:
     excluded: set = field(default_factory=set)
     parent: str | None = None
     expired: bool = False
+    ancient: bool = False            # the lease ended > 30 min ago (no late submit; decisions.md #72)
+    late_holder: uuid.UUID | None = None   # queued after an expiry / release of an ENDED lease: may still submit
+    late_token: int = 0
 
 
 @dataclass
@@ -99,6 +107,7 @@ class CorpusMachine(RuleBasedStateMachine):
         self.tasks: dict[str, T] = {}
         self.done: list[Done] = []
         self.texts: dict[str, str] = {}       # label task ref -> submitted text
+        self.corrected: set[str] = set()      # disputed task refs whose open dispute has a fix
         self.moved = False
 
     # ------------------------------------------------------------------ helpers
@@ -154,14 +163,25 @@ class CorpusMachine(RuleBasedStateMachine):
     def live_leases(self, w) -> list[T]:
         return [t for t in self.tasks.values() if t.state == "leased" and t.holder == w and not t.expired]
 
-    def predict_error(self, t: T, w, token: int) -> str | None:
+    def predict_error(self, t: T, w, token: int, late_allowed: bool = False) -> str | None:
+        """The error code the engine must answer with, None = success. `late_allowed`: the submit
+        endpoint, which accepts an expired lease of this worker that nobody else took, at most 30
+        minutes old (decisions.md #72); review decisions never do."""
+        if t.state == "queued":
+            if late_allowed and t.late_holder == w and t.late_token == token == t.token:
+                return None
+            return "INVALID_STATE"
         if t.state != "leased":
             return "INVALID_STATE"
         if t.holder != w or t.token != token:
             return "LEASE_MISMATCH"
-        if t.expired:
+        if t.expired and not (late_allowed and not t.ancient):
             return "LEASE_EXPIRED"
         return None
+
+    def is_late(self, t: T, w, token: int) -> bool:
+        """Would a successful submit by `w` with `token` be a late one?"""
+        return (t.state == "queued") or (t.state == "leased" and t.expired)
 
     # ------------------------------------------------------------------ setup
     # weighted toward dl=0, spot=1 so reviews / disputes / probation / rechecks are reached
@@ -198,11 +218,16 @@ class CorpusMachine(RuleBasedStateMachine):
         if t is not None and t.kind in ("label", "double_label"):
             self._submit(t, text)
 
-    @rule(j=st.integers(0, 1), approve=st.booleans())
-    def review_work(self, j, approve):
+    @rule(j=st.integers(0, 1), mode=st.sampled_from(["approve", "reject", "minor", "major"]),
+          preview=st.booleans())
+    def review_work(self, j, mode, preview):
         t = self._claim(3 + j, Role.REVIEWER)
-        if t is not None:
-            self._review(t, approve)
+        if t is None:
+            return
+        if mode in ("approve", "reject"):
+            self._review(t, mode == "approve")
+        else:
+            self._fix(t, mode == "minor", preview)
 
     def _claim(self, i, role):
         w = (self.labelers + self.reviewers)[i]
@@ -242,6 +267,7 @@ class CorpusMachine(RuleBasedStateMachine):
         if t.kind == "double_label":
             assert lease.label_under_review is None
         t.state, t.token, t.holder, t.expired = "leased", lease.lease_token, w, False
+        t.ancient, t.late_holder = False, None
         self.env.acks.claim(w, lease)
         return t
 
@@ -263,13 +289,17 @@ class CorpusMachine(RuleBasedStateMachine):
         if t is not None:
             self._submit(t, text)
 
-    def _submit(self, t, text):
-        w = t.holder
+    def _submit(self, t, text, worker=None, token=None):
+        w = worker or t.holder
+        tok = t.token if token is None else token
         status = self.status(w)
         key = uuid.uuid4().hex
-        req = SubmitRequest(lease_token=t.token, schema_id="freeform", schema_version=1,
+        req = SubmitRequest(lease_token=tok, schema_id="freeform", schema_version=1,
                             payload={"text": text})
-        exp_err = self.predict_error(t, w, t.token)
+        exp_err = self.predict_error(t, w, tok, late_allowed=True)
+        late = exp_err is None and self.is_late(t, w, tok)
+        if late and w in t.excluded:
+            exp_err = "WORKER_NOT_ALLOWED"          # a skipper never gets the task back, late or not
         if exp_err is None and status in ("cut_off", "trial_failed"):
             exp_err = "WORKER_NOT_ALLOWED"
         try:
@@ -277,13 +307,18 @@ class CorpusMachine(RuleBasedStateMachine):
             err = None
         except CorpusError as e:
             err = e.code.value
-        self.note(f"submit {t.ref} by {w.hex[:6]} text={text} -> {err or res.next_state}")
+        self.note(f"submit {t.ref} by {w.hex[:6]} text={text} late={late} -> {err or res.next_state}")
         assert err == exp_err, (err, exp_err, t)
         if err:
             return
         assert not rep
-        self.env.acks.submit(w, t.ref, key, res, rep, t.token)
+        assert res.late == late, (res.late, late)
+        self.env.acks.submit(w, t.ref, key, res, rep, tok)
         self.done.append(Done(w, t.ref, key, req, res, "submit"))
+        if late:
+            self.w.stats["late_ok"] += 1
+            t.token += 1                            # re-leased in the same transaction: version + 1
+            t.expired, t.ancient, t.late_holder = False, False, None
         self.texts[t.ref] = text
         t.holder = None
         if t.kind == "label":
@@ -317,7 +352,7 @@ class CorpusMachine(RuleBasedStateMachine):
             err = None
         except CorpusError as e:
             err = e.code.value
-        exp = self.predict_error(t, t.holder, t.token) or (
+        exp = self.predict_error(t, t.holder, t.token, late_allowed=True) or (
             "WORKER_NOT_ALLOWED" if self.status(t.holder) in ("cut_off", "trial_failed") else "INVALID_PAYLOAD")
         self.note(f"submit_invalid {t.ref} -> {err}")
         assert err == exp, (err, exp)
@@ -352,6 +387,8 @@ class CorpusMachine(RuleBasedStateMachine):
         tok = t.token + bump
         if t.state == "leased" and w == t.holder and bump == 0:
             tok = t.token - 1       # make it stale for sure
+        if self.predict_error(t, w, tok, late_allowed=True) is None:
+            return                  # that would be a (valid) late submit: the late_submit rule covers it
         req = SubmitRequest(lease_token=tok, schema_id="freeform", schema_version=1,
                             payload={"text": "a"})
         try:
@@ -360,7 +397,17 @@ class CorpusMachine(RuleBasedStateMachine):
         except CorpusError as e:
             err = e.code.value
         self.note(f"stale {t.ref} by {w.hex[:6]} tok={tok} (cur {t.token}) -> {err}")
-        assert err == self.predict_error(t, w, tok), (err, t, tok)
+        assert err == self.predict_error(t, w, tok, late_allowed=True), (err, t, tok)
+
+    @rule(k=K, text=st.sampled_from(["a", "b"]))
+    def late_submit(self, k, text):
+        """Late submit (decisions.md #72): an ended lease nobody took, used by its own worker."""
+        cand = [t for t in self.tasks.values() if t.kind in ("label", "double_label")
+                and t.state == "queued" and t.late_holder is not None]
+        t = self._pick(k, cand)
+        if t is not None:
+            self._submit(t, text, worker=t.late_holder, token=t.late_token)
+            self.w.stats["late"] += 1
 
     # ------------------------------------------------------------------ release / expire
     @rule(k=K)
@@ -378,21 +425,78 @@ class CorpusMachine(RuleBasedStateMachine):
             err = e.code.value
         self.note(f"release {t.ref} -> {err}")
         assert err == exp, (err, exp)
-        t.state, t.holder, t.expired = "queued", None, False
+        # a lease that had run out and is then given back is still an ended lease; one given back
+        # while it was running is not (the leases row says when it ends)
+        t.late_holder, t.late_token = ((t.holder, t.token) if t.expired and not t.ancient else (None, 0))
+        t.state, t.holder, t.expired, t.ancient = "queued", None, False, False
 
-    @rule(sweep=st.booleans())
-    def expire(self, sweep):
+    @rule(k=K, reason=st.sampled_from(["cant_see", "not_sure", "image_broken", "other"]))
+    def skip(self, k, reason):
+        """Release with skip (decisions.md #74): the worker is excluded for good."""
+        t = self._held(k, kinds=tuple(POOL))
+        if t is not None:
+            self._skip(t, reason)
+
+    @rule(i=st.integers(0, 4), reason=st.sampled_from(["cant_see", "not_sure", "image_broken", "other"]))
+    def claim_and_skip(self, i, reason):
+        """A worker claims a task and skips it at once (the phone flow: Skip on the first screen)."""
+        t = self._claim(i, Role.LABELER)
+        if t is not None:
+            self._skip(t, reason)
+
+    def _skip(self, t, reason):
+        exp = self.predict_error(t, t.holder, t.token)
+        if exp == "LEASE_EXPIRED":
+            exp = None
+        if exp is None and t.kind == "gold":
+            exp = "INVALID_STATE"
+        try:
+            self.run(self.env.engine.release(t.holder, t.ref, uuid.uuid4().hex, t.token, skip=True,
+                                             reason=reason))
+            err = None
+        except CorpusError as e:
+            err = e.code.value
+        self.note(f"skip {t.ref} {reason} -> {err}")
+        assert err == exp, (err, exp)
+        if err:
+            return
+        t.excluded.add(t.holder)
+        t.late_holder, t.late_token = ((t.holder, t.token) if t.expired and not t.ancient else (None, 0))
+        t.state, t.holder, t.expired, t.ancient = "queued", None, False, False
+
+    @rule(k=K, sweep=st.booleans(), text=st.sampled_from(["a", "b"]))
+    def expire_one_then_late_submit(self, k, sweep, text):
+        """One lease runs out (the sweeper may or may not have run), and its worker submits late."""
+        t = self._held(k)
+        if t is None:
+            return
+        self.run(expire_leases(self.env.pools, [parse_task_ref(t.ref)[1]]))
+        t.expired, t.ancient = True, False
+        holder, token = t.holder, t.token
+        if sweep:
+            self.run(sweep_all(self.env))
+            for x in self.tasks.values():           # the sweep returns EVERY expired lease
+                if x.state == "leased" and x.expired:
+                    x.late_holder, x.late_token = ((x.holder, x.token) if not x.ancient else (None, 0))
+                    x.state, x.holder, x.expired, x.ancient = "queued", None, False, False
+        self.note(f"expire_one {t.ref} sweep={sweep}")
+        self._submit(t, text, worker=holder, token=token)
+
+    @rule(sweep=st.booleans(), ancient=st.sampled_from([False, False, True]))
+    def expire(self, sweep, ancient):
         held = [t for t in self.tasks.values() if t.state == "leased"]
         if not held:
             return
-        self.run(expire_leases(self.env.pools, [parse_task_ref(t.ref)[1] for t in held]))
+        self.run(expire_leases(self.env.pools, [parse_task_ref(t.ref)[1] for t in held],
+                               seconds_ago=31 * 60.0 if ancient else 5.0))
         for t in held:
-            t.expired = True
+            t.expired, t.ancient = True, ancient
         if sweep:
             self.run(sweep_all(self.env))
             for t in held:
-                t.state, t.holder, t.expired = "queued", None, False
-        self.note(f"expire {len(held)} sweep={sweep}")
+                t.late_holder, t.late_token = ((t.holder, t.token) if not ancient else (None, 0))
+                t.state, t.holder, t.expired, t.ancient = "queued", None, False, False
+        self.note(f"expire {len(held)} sweep={sweep} ancient={ancient}")
 
     # ------------------------------------------------------------------ review / admin
     @rule(k=K, approve=st.booleans())
@@ -427,6 +531,52 @@ class CorpusMachine(RuleBasedStateMachine):
         t.state, t.holder = "approved", None
         self.sync_new_tasks()
 
+    @rule(k=K, same=st.booleans(), preview=st.booleans())
+    def review_fix(self, k, same, preview):
+        t = self._held(k, kinds=("review", "recheck"))
+        if t is not None:
+            self._fix(t, same, preview)
+
+    def _fix(self, t, same, preview):
+        """decisions.md #52: the original is {"text": parent text}; a fix with the same text is
+        minor (approve path), any other text is major (reject path + a correction)."""
+        orig = self.texts.get(t.parent)
+        text = orig if same else f"{orig}-fixed"
+        exp = ("WORKER_NOT_ALLOWED" if self.status(t.holder) != "reviewer"
+               else self.predict_error(t, t.holder, t.token))
+        if preview:
+            try:
+                pv = self.run(self.env.reviews.preview_fix(t.holder, t.ref, PreviewFixRequest(
+                    lease_token=t.token, corrected_payload={"text": text})))
+                perr = None
+            except CorpusError as e:
+                perr, pv = e.code.value, None
+            assert perr == exp, (perr, exp)
+            if pv is not None:
+                assert pv.severity == ("minor" if same else "major")
+        key = uuid.uuid4().hex
+        try:
+            res, rep = self.run(self.env.reviews.decide(t.holder, t.ref, key, ReviewRequest(
+                lease_token=t.token, decision=ReviewDecision.FIX,
+                corrected_payload={"text": text})))
+            err = None
+        except CorpusError as e:
+            err = e.code.value
+        self.note(f"fix {t.ref} {'minor' if same else 'major'} -> {err}")
+        assert err == exp, (err, exp)
+        if err:
+            return
+        self.env.acks.review(t.holder, t.ref, key, res, rep)
+        p = self.tasks[t.parent]
+        assert p.state == {"review": "in_review", "recheck": "recheck_pending"}[t.kind], (p, t)
+        p.state = "approved" if same else "disputed"
+        assert res.reviewed_task_state.value == p.state
+        assert res.severity == ("minor" if same else "major") and res.correction_id is not None
+        if not same:
+            self.corrected.add(t.parent)
+        t.state, t.holder = "approved", None
+        self.sync_new_tasks()
+
     @rule(i=st.integers(0, 2), j=st.integers(0, 1), admin_reject=st.booleans(),
           text=st.sampled_from(["a", "b"]))
     def reject_flow(self, i, j, admin_reject, text):
@@ -455,21 +605,64 @@ class CorpusMachine(RuleBasedStateMachine):
                 res, rep = self.run(self.env.admin.resolve(self.admin, dref, key, req))
                 self.env.acks.resolve(self.admin, dref, key, res, rep)
                 self.tasks[tref].state = res.task_state.value
+                self.corrected.discard(tref)
                 assert res.task_state.value == ("rejected" if admin_reject else "approved")
                 self.note(f"resolve {dref} {req.resolution.value} (flow)")
         self.run(self.w.pump())
         self.sync_new_tasks()
 
-    @rule(k=K, approve=st.booleans(), twice=st.booleans())
-    def admin_resolve(self, k, approve, twice):
+    @rule(i=st.integers(0, 2), j=st.integers(0, 1),
+          choice=st.sampled_from(["accept_correction", "accept_correction", "approve", "reject"]),
+          text=st.sampled_from(["a", "b"]))
+    def fix_flow(self, i, j, choice, text):
+        """label → a reviewer's MAJOR fix → the admin resolves the dispute carrying the correction
+        (mostly accept_correction) → ladder pump: drives decisions.md #52/#53 end to end so the
+        checker sees accepted corrections next to sagas and bucket moves."""
+        t = self._claim(i, Role.LABELER)
+        if t is None or t.kind not in ("label", "double_label"):
+            return
+        self._submit(t, text)
+        r = self._claim(3 + j, Role.REVIEWER)
+        if r is None:
+            return
+        self._fix(r, False, True)
+        tref = r.parent
+        if self.tasks[tref].state != "disputed" or tref not in self.corrected:
+            return
+        for dref, tr in self.run(self._open_disputes()):
+            if tr != tref:
+                continue
+            key = uuid.uuid4().hex
+            res, rep = self.run(self.env.admin.resolve(self.admin, dref, key,
+                                                       ResolveRequest(resolution=Resolution(choice))))
+            self.env.acks.resolve(self.admin, dref, key, res, rep)
+            self.corrected.discard(tref)
+            self.tasks[tref].state = res.task_state.value
+            assert res.task_state.value == ("rejected" if choice == "reject" else "approved")
+            self.note(f"acflow {choice} {dref}")
+        n = self.run(self.w.pump())
+        self.note(f"pump (fix_flow) -> {n}")
+        self.sync_new_tasks()
+
+    @rule(k=K, choice=st.sampled_from(["approve", "reject", "accept_correction"]),
+          twice=st.booleans())
+    def admin_resolve(self, k, choice, twice):
         disputes = self.run(self._open_disputes())
         if not disputes:
             return
         dref, tref = self._pick(k, disputes)
         key = uuid.uuid4().hex
-        req = ResolveRequest(resolution=Decision.APPROVE if approve else Decision.REJECT)
+        req = ResolveRequest(resolution=Resolution(choice))
+        approve = choice != "reject"
+        if choice == "accept_correction" and tref not in self.corrected:
+            with pytest.raises(CorpusError) as ei:
+                self.run(self.env.admin.resolve(self.admin, dref, key, req))
+            assert ei.value.code.value == "INVALID_PAYLOAD"
+            self.note(f"resolve {dref} accept_correction -> INVALID_PAYLOAD (no correction)")
+            return
         res, rep = self.run(self.env.admin.resolve(self.admin, dref, key, req))
         self.env.acks.resolve(self.admin, dref, key, res, rep)
+        self.corrected.discard(tref)
         t = self.tasks[tref]
         assert t.state == "disputed", t
         t.state = "approved" if approve else "rejected"
@@ -481,6 +674,136 @@ class CorpusMachine(RuleBasedStateMachine):
             with pytest.raises(CorpusError) as ei:
                 self.run(self.env.admin.resolve(self.admin, dref, uuid.uuid4().hex, req))
             assert ei.value.code.value == "INVALID_STATE"
+
+    @rule(k=K, twice=st.booleans())
+    def card_resolve(self, k, twice):
+        """Resolve one DECISION CARD (decisions.md #57): every dispute behind it moves together, as
+        the choice table says (a pair's A/B sides included); a second resolve is INVALID_STATE and the
+        same key replays."""
+        from corpus.contracts.interfaces import DecisionResolveRequest
+        from corpus.core.review.decisions import resolution_for
+        out = self.run(self.env.decisions.list_cards(self.admin, project_id=self.project.project_id, limit=50))
+        if not out.cards:
+            return
+        card = out.cards[k % len(out.cards)]
+        ch = card.choices[(k // 7) % len(card.choices)]
+        req = DecisionResolveRequest(choice=ch.id, note="n", mode="rapid")
+        key = uuid.uuid4().hex
+        res, rep = self.run(self.env.decisions.resolve(self.admin, card.card_ref, key, req))
+        # a half-resolved pair (one dispute taken by admin_resolve) resolves only what is still open
+        open_refs = {lb.dispute_ref for lb in card.labels if lb.dispute_ref
+                     and self.tasks[lb.task_ref].state == "disputed"}
+        assert not rep and {r.dispute_ref for r in res.results} == open_refs, (open_refs, res.results)
+        side = {lb.dispute_ref: lb.slot for lb in card.labels if lb.dispute_ref}
+        for r in res.results:
+            exp, _ = resolution_for(card.card_type, ch.id, side.get(r.dispute_ref))
+            expected = "rejected" if exp == Resolution.REJECT else "approved"
+            assert r.task_state.value == expected, (card.card_type, ch.id, r)
+            tref = r.task_ref
+            assert self.tasks[tref].state == "disputed", self.tasks[tref]
+            self.tasks[tref].state = expected
+            self.corrected.discard(tref)
+            self.env.acks.resolve(self.admin, r.dispute_ref, key + r.dispute_ref[-8:], r, False)
+        self.note(f"card {card.card_type.value} {ch.id.value} {card.card_ref}")
+        if twice:
+            res2, rep2 = self.run(self.env.decisions.resolve(self.admin, card.card_ref, key, req))
+            assert rep2 and res2 == res
+            with pytest.raises(CorpusError) as ei:
+                self.run(self.env.decisions.resolve(self.admin, card.card_ref, uuid.uuid4().hex, req))
+            assert ei.value.code.value == "INVALID_STATE"
+
+    # ------------------------------------------------------------------ read-only: progress, export, dry run
+    def _work(self, state=None):
+        return [t for t in self.tasks.values() if t.kind in ("label", "double_label") and (state is None or t.state == state)]
+
+    @rule()
+    def progress_matches_model(self):
+        """The progress counts (read bucket by bucket) equal the model's tasks per state, mid-move included."""
+        from corpus.contracts.interfaces import TASK_STATES
+        from corpus.core.progress import PgProgressService
+        self.sync_new_tasks()
+        svc = PgProgressService(self.env.pools, self.env.router, self.env.cfg)
+        rep = self.run(svc.progress(project_id=self.project.project_id, days=3))
+        pp = rep.vendors[0].projects[0]
+        want = {st_: len(self._work(st_)) for st_ in TASK_STATES}
+        assert pp.tasks == want, (pp.tasks, want)
+        dec = want["approved"] + want["rejected"]
+        assert pp.approval_rate == (round(want["approved"] / dec, 4) if dec else None)
+        self.note("progress ok")
+
+    async def _export_lines(self):
+        from corpus.contracts.interfaces import ExportRequest
+        from corpus.core.export import MemorySink, PgExportService
+        sinks = []
+        svc = PgExportService(self.env.pools, self.env.router, self.env.cfg, page_size=2,
+                              sink_factory=lambda *_: (sinks.append(MemorySink()) or sinks[-1]))
+        job, _ = await svc.create(self.admin, uuid.uuid4().hex, ExportRequest(project_id=self.project.project_id))
+        await svc.wait(job.job_id)
+        done = await svc.get(job.job_id)
+        assert done.status == "done", done.error
+        return bytes(sinks[0].data).decode().splitlines()
+
+    @rule()
+    def export_matches_model(self):
+        """Approved work only; every approved work task is there unless its original label is excluded
+        (a failed recheck) and no correction was applied; no worker id; each task once."""
+        import json as _j
+        self.sync_new_tasks()
+        lines = self.run(self._export_lines())
+        got = [_j.loads(x) for x in lines]
+        from corpus.common.ids import task_ref
+        approved = {t.ref for t in self._work("approved")}
+        ids = []
+        async def refs():
+            out = {}
+            for sid in self.env.pools.shard_ids():
+                for r in await (await self.env.pools.shard(sid)).fetch(
+                        "SELECT task_id, bucket FROM tasks WHERE project_id=$1", self.project.project_id):
+                    out[str(r["task_id"])] = task_ref(r["bucket"], r["task_id"])
+            return out
+        by_id = self.run(refs())
+        for g in got:
+            assert g["export_version"] == 1 and g["task_id"] in by_id
+            ids.append(by_id[g["task_id"]])
+        assert len(ids) == len(set(ids)), "a task exported twice"
+        assert set(ids) <= approved, f"exported tasks that are not approved work: {set(ids) - approved}"
+        missing = approved - set(ids)
+        if missing:
+            async def excluded():
+                n = 0
+                for sid in self.env.pools.shard_ids():
+                    n += await (await self.env.pools.shard(sid)).fetchval(
+                        "SELECT count(*) FROM export_exclusions x JOIN label_versions lv ON lv.label_id = x.label_id "
+                        "WHERE lv.project_id=$1", self.project.project_id)
+                return n
+            assert self.run(excluded()) >= len(missing), f"approved tasks missing from the export: {missing}"
+        raw = "\n".join(lines)
+        for w_ in self.labelers + self.reviewers + [self.admin]:
+            assert str(w_) not in raw and w_.hex not in raw, "a worker id is in the export"
+        self.note(f"export {len(lines)} lines")
+
+    @rule(kind=st.sampled_from(["review_reject", "major_fix", "gold_fail", "disagreement"]))
+    def bulk_dry_run_matches_queue(self, kind):
+        """A dry run counts what the queue counts, previews at most 6 cards and changes nothing."""
+        from corpus.contracts.interfaces import BulkFilter, BulkRequest, CardType, DecisionChoice
+        ct = CardType(kind)
+        choice = {"review_reject": DecisionChoice.UPHOLD, "major_fix": DecisionChoice.USE_CORRECTION,
+                  "gold_fail": DecisionChoice.PASS_THEM, "disagreement": DecisionChoice.BOTH_FINE}[kind]
+        pid = self.project.project_id
+
+        async def counts():
+            n = 0
+            for sid in self.env.pools.shard_ids():
+                n += await (await self.env.pools.shard(sid)).fetchval(
+                    "SELECT count(*) FROM disputes WHERE bulk_id IS NOT NULL")
+            return n
+        before = self.run(counts())
+        out = self.run(self.env.decisions.bulk(self.admin, None, BulkRequest(
+            filter=BulkFilter(kind=ct, project_id=pid), choice=choice, dry_run=True)))
+        q = self.run(self.env.decisions.list_cards(self.admin, project_id=pid, kind=ct, limit=1)).queue_size
+        assert out.dry_run and out.count == q and len(out.preview) == min(q, 6), (out.count, q, len(out.preview))
+        assert self.run(counts()) == before
+        self.note(f"dry_run {kind} {q}")
 
     async def _open_disputes(self):
         from corpus.common.ids import dispute_ref, task_ref
@@ -575,6 +898,10 @@ class CorpusMachine(RuleBasedStateMachine):
         rep = self.run(check(env.identity_dsn, env.run_dir))
         assert rep.ok, rep.summary(40) + "\nTRACE:\n" + "\n".join(self.w.trace[-80:])
         assert not rep.extra, rep.summary(40)
+        from tests.invariants.check import check_export
+        lines = self.run(self._export_lines())
+        erep = self.run(check_export(env.identity_dsn, lines, self.project.project_id))
+        assert erep.ok, erep.summary(40) + "\nTRACE:\n" + "\n".join(self.w.trace[-80:])
         ops = __import__("collections").Counter(x.split()[0] for x in self.w.trace)
         if os.environ.get("CORPUS_PROP_TRACE"):
             print("\n".join(self.w.trace))
@@ -601,6 +928,7 @@ def test_corpus_state_machine(world):
     print("\nstateful op counts:", dict(world.stats))
     if MAX_EXAMPLES >= 25 and STEPS >= 40:
         # coverage floors: a collapse of the interesting paths must fail, not pass vacuously
-        floors = {"submit": 30, "review": 10, "resolve": 5, "move": 5, "pump": 10, "recheck_seen": 1}
+        floors = {"submit": 30, "review": 10, "fix": 1, "resolve": 5, "move": 5, "pump": 10,
+                  "recheck_seen": 1, "skip": 1, "late_ok": 1}
         low = {k: world.stats.get(k, 0) for k, v in floors.items() if world.stats.get(k, 0) < v}
         assert not low, f"stateful coverage below floor: {low} (all: {dict(world.stats)})"

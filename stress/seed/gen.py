@@ -31,8 +31,10 @@ CREATE TABLE IF NOT EXISTS cpx_seed_meta (k text PRIMARY KEY, v text NOT NULL);
 """
 
 # tables that carry seeded data, in FK order
-DATA_TABLES = ["assets", "tasks", "leases", "label_versions", "reviews", "consensus_pairs",
-               "disputes", "work_ledger", "export_exclusions"]
+# (task_skips: no seed profile skips tasks; label_corrections: no seed profile writes fixes yet, so it stays empty; listed so finalize/verify
+#  cover it once one does.)
+DATA_TABLES = ["assets", "tasks", "leases", "label_versions", "reviews", "label_corrections",
+               "task_skips", "consensus_pairs", "disputes", "work_ledger", "export_exclusions"]
 
 
 _IDX_RE = re.compile(r"CREATE INDEX IF NOT EXISTS (\w+)\s+ON\s+(\w+)[^;]*;", re.S)

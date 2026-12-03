@@ -10,7 +10,6 @@ import { Practice } from "./Practice";
 import s from "./onboarding.module.css";
 
 /** v0: same default as the home screen (the API does not expose the project's trial_size). */
-const TRIAL_SIZE = Number(process.env.NEXT_PUBLIC_TRIAL_SIZE || 100);
 
 const STEPS = ["welcome", "label", "quality", "signal", "privacy", "done"] as const;
 type Step = (typeof STEPS)[number];
@@ -39,7 +38,7 @@ function Bullets({ keys }: { keys: MsgKey[] }) {
 }
 
 export default function Onboarding() {
-  const { t, workerId } = useApp();
+  const { t, workerId, trialSize: TRIAL_SIZE } = useApp();
   const router = useRouter();
   const [i, setI] = useState(0);
   const head = useRef<HTMLHeadingElement>(null);

@@ -69,13 +69,17 @@ def recheck_task_id(saga_id: UUID, parent_task_id: UUID) -> UUID:
 
 # Probation-time labels (ruling #10) whose outcome is not yet known to the ladder: still under
 # review / consensus / dispute, or rejected (the ladder must have applied that rejection's fact).
+# A task approved through `accept_correction` (decisions.md #53) is a confirmed rejection of the
+# labeler's label too: reported as 'rejected' so the outcome waits for its check_fail fact.
 _PROBATION_OPEN_SQL = """
-SELECT t.task_id, t.state
+SELECT t.task_id, CASE WHEN t.state = 'approved' THEN 'rejected' ELSE t.state END AS state
   FROM label_versions lv JOIN tasks t ON t.task_id = lv.task_id
  WHERE lv.worker_id = $1
    AND t.kind <> 'gold'
    AND lv.created_at >= $2
-   AND t.state IN ('submitted','in_review','in_consensus','disputed','rejected')
+   AND (t.state IN ('submitted','in_review','in_consensus','disputed','rejected')
+        OR (t.state = 'approved' AND EXISTS (SELECT 1 FROM disputes d WHERE d.task_id = t.task_id
+                                            AND d.resolution = 'accept_correction')))
 """
 
 _LABELS_SQL = """
@@ -244,6 +248,10 @@ class SagaRunner:
                     "UPDATE tasks SET state='recheck_pending' "
                     " WHERE task_id=$1 AND bucket=$2 AND state='approved' AND kind <> 'gold' "
                     "   AND NOT EXISTS (SELECT 1 FROM tasks WHERE task_id=$3) "
+                    # #53: approved with an accepted correction = the labeler's label is already
+                    # judged bad and the export uses the correction: nothing left to recheck.
+                    "   AND NOT EXISTS (SELECT 1 FROM disputes d WHERE d.task_id=$1 "
+                    "                   AND d.resolution='accept_correction') "
                     "RETURNING asset_id, project_id, priority", task_id, bucket, rid)
                 if p is None:
                     return False

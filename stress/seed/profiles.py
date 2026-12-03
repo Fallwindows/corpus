@@ -230,7 +230,7 @@ SELECT md5(sha||':pair')::uuid, bucket, asset_id, parent_task_id, task_id, md5(s
   profile = 'dagree', 'bbox_iou@1', created_at + interval '5 minutes'
 FROM s_t WHERE kind = 'double_label' AND has_label;""",
         """INSERT INTO disputes (dispute_id, bucket, asset_id, task_id, kind, ref_id, state, resolution, resolved_by,
-  resolution_note, created_at, resolved_at)
+  resolution_note, created_at, resolved_at, card_ref, choice, mode, decision_ms)
 SELECT md5(sha||':d'||slot)::uuid, bucket, asset_id, task_id,
   CASE WHEN profile = 'rrej' THEN 'review_rejected' ELSE 'consensus_disagreement' END,
   CASE WHEN profile = 'rrej' THEN md5(sha||':r')::uuid ELSE md5(sha||':pair')::uuid END,
@@ -239,7 +239,12 @@ SELECT md5(sha||':d'||slot)::uuid, bucket, asset_id, task_id,
   CASE WHEN profile = 'dres' THEN """ + ADMIN_UUID_SQL + """ END,
   CASE WHEN profile = 'dres' THEN 'seeded resolution' END,
   created_at + interval '10 minutes',
-  CASE WHEN profile = 'dres' THEN created_at + interval '1 day' END
+  CASE WHEN profile = 'dres' THEN created_at + interval '1 day' END,
+  -- a resolved pair is one decision card (Rapid Resolve, decisions.md #57): same card_ref and choice
+  CASE WHEN profile = 'dres' THEN 'c' || lpad(to_hex(bucket), 3, '0') || replace(md5(sha||':pair')::text, '-', '') END,
+  CASE WHEN profile = 'dres' THEN 'a_right' END,
+  CASE WHEN profile = 'dres' THEN 'rapid' END,
+  CASE WHEN profile = 'dres' THEN 2300 END
 FROM s_t WHERE (profile IN ('ddis','dres') AND slot IN (0,1)) OR (profile = 'rrej' AND slot = 0);""",
         """INSERT INTO work_ledger (entry_id, bucket, task_id, worker_id, entry_type, created_at)
 SELECT md5(sha||':w'||slot)::uuid, bucket, task_id, wid, 'approved', created_at + interval '10 minutes'

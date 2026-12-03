@@ -19,7 +19,7 @@ This document describes the whole Corpus platform as it exists in this repositor
 | `docs/contracts/openapi.yaml` | HTTP contract. |
 | `docs/contracts/events.json` | Event envelope and every payload. |
 | `docs/contracts/buckets.md` | Routing summary. |
-| `docs/contracts/invariants.md` | The 12 invariants the checker enforces. |
+| `docs/contracts/invariants.md` | The 13 invariants the checker enforces (I13 checks an export file). |
 | `docs/contracts/ssd-budget.md` | The SSD write budget (a hard rule from the user). |
 | `docs/contracts/wiring.md` | Constructors and module ownership. |
 | `docs/contracts/coexistence.md` | Rules for sharing the machine with other agents (ports, labels, no global prune). |
@@ -75,7 +75,7 @@ Corpus is a data-labeling service. Vendors supply images and video through cloud
 
 ### What is proven by tests
 
-The final full suite collected **603 tests**: **601 passed, 1 timed out under heavy machine load and then passed on 3 reruns, and 1 xfailed** (the strict-xfail test for FINDING-102, see section 13). Every race, property and stress run ends with the invariant checker (`tests/invariants/check.py`), which checks 12 invariants, including "no acknowledged write lost", "no duplicate effects", "single winner per lease", "nobody checks their own work" and "single bucket ownership".
+The final full suite after the UI stage step 10 collected **986 tests**, all passing with no xfail (the FINDING-102 xfail was removed once the API's ladder got a publisher, see section 13). Every race, property and stress run ends with the invariant checker (`tests/invariants/check.py`), which checks 13 invariants (I13 = an export file against the databases), including "no acknowledged write lost", "no duplicate effects", "single winner per lease", "nobody checks their own work" and "single bucket ownership".
 
 ### Headline stress numbers
 
@@ -237,14 +237,16 @@ All composition happens in `corpus/api/app.py` (`build_services`, `build_engine_
 | Table | Holds | Notable rules |
 |---|---|---|
 | `owned_buckets` | Which buckets this shard owns, with `state` (`active`, `fenced`, `incoming`) and `epoch` | The write-permission truth. Every write checks it. |
-| `assets` | Hash, S3 key, renditions, project, bucket, size, dimensions, `gold_answer` | `UNIQUE (project_id, sha256)` makes ingest idempotent |
+| `assets` | Hash, S3 key, renditions (`thumb`, and `work` = the 1280 px WebP for images, decision #55), project, bucket, size, dimensions, `gold_answer`, `gold_flagged` (an admin ruled the gold answer wrong; no longer handed out, decision #54) | `UNIQUE (project_id, sha256)` makes ingest idempotent |
 | `tasks` | Kind, state, parent, `lease_version`, `leased_by`, `lease_expires_at`, `excluded_workers`, `priority`, `assigned_worker`, generated column `pool` | CHECKs tie `state='leased'` to lease columns, require a parent for non-label/gold kinds, and tie `kind='gold'` to `assigned_worker`. A trigger enforces the transition table. |
 | `task_transitions` | Allowed `(from_state, to_state)` pairs | Read by the `tasks_transition` trigger |
 | `leases` | Lease history `(task_id, lease_version)` | Append-only |
 | `label_versions` | The label payload, schema id and version, the fencing token used, idempotency key | Append-only; `task_id UNIQUE` (one accepted label per task) |
-| `reviews` | A reviewer's decision on a label | Append-only; `CHECK (reviewer_id <> labeler_id)`; `review_task_id UNIQUE` |
+| `reviews` | A reviewer's decision on a label (`approve`, `reject`, `fix`; `outcome` approve/reject for a minor/major fix) | Append-only; `CHECK (reviewer_id <> labeler_id)`; `review_task_id UNIQUE` |
+| `label_corrections` | A reviewer's corrected payload for a label (review decision `fix`), with the comparer score against the original | Append-only; `review_id UNIQUE`; same bucket as the reviewed task (checker I2/I6, decision #49) |
+| `task_skips` | A worker's skip of a task (reason, lease version); the worker is also in the task's `excluded_workers`; `assets.broken_flagged` after three `image_broken` skips (decision #74) | Append-only; `UNIQUE (task_id, worker_id)` |
 | `consensus_pairs` | The two blind labels, score, `agreed`, comparer name and version | Append-only; `CHECK (first_worker_id <> second_worker_id)` |
-| `disputes` | Items for the admin: kind, `ref_id`, open or resolved, resolution, note | Unique index `disputes_one_open_per_task` |
+| `disputes` | Items for the admin: kind, `ref_id`, `project_id`, open or resolved, resolution, note, and Rapid Resolve bookkeeping (`choice`, `card_ref`, `decision_ms`, `mode`, `suggestion_shown`, `suggestion_accepted`, `reasons`, `features`, `bulk_id`; decisions #57, #64) | Unique index `disputes_one_open_per_task`; queue index `(project_id, kind, created_at) WHERE state='open'`; `disputes_resolved_idx (resolved_at, dispute_id) WHERE state='resolved'` (keyset list), `disputes_ref_idx (ref_id)` (a card's key), `disputes_bulk_idx (bulk_id)`; `project_id` filled by trigger when a writer omits it (decision #44) |
 | `work_ledger` | Approved work for future payment, plus reversals | Append-only; `UNIQUE (task_id, entry_type)` (never approved twice) |
 | `export_exclusions` | Labels pulled from exports | Append-only |
 | `idempotency_keys` | Stored responses keyed by `(worker_id, bucket, key)` | Append-only; bucketed so it moves with its data |
@@ -260,9 +262,12 @@ Every bucketed table has a `bucket` column and a `mod_seq` set by trigger from t
 | `bucket_shard_map` | 4,096 rows: bucket → shard, with `epoch` |
 | `routing_version` | One row; bumped on every bucket move |
 | `bucket_migrations` | Rebalancer saga state; one live migration per bucket (unique partial index) |
-| `projects` | Schema id and version, `double_label_rate`, `spot_check_rate`, `trial_size`, comparer and params, `lease_seconds` |
-| `workers` | Status, `status_version`, `flagged`, `trial_passes`, `checks_passed`, `checks_failed`, country (`US`, `MX`, `CO`, `OTHER`) |
-| `score_events` | Append-style log of every ladder fact; `UNIQUE (source_event_id, worker_id, kind)` makes consumption idempotent |
+| `projects` | Schema id and version, `double_label_rate`, `spot_check_rate` (the review rate), `trial_size`, comparer and params, `lease_seconds`; since the UI stage also `classes` (id, EN/ES label, color), `instructions_md`, `multi_label`, `status` (draft/active/archived), `config_version`, `updated_at`, `class_examples`, `vendor` (decision #42) |
+| `workers` | Status, `status_version`, `flagged`, `trial_passes`, `checks_passed`, `checks_failed`, country (`US`, `MX`, `CO`, `OTHER`), `timezone` (IANA, nullable) |
+| `reviewer_stats` | Per reviewer: admin calls on their rejects and major fixes, upheld, overturned (decision #45); written by the ladder consumer from `DisputeResolved` (decision #63) |
+| `worker_feedback` | What a labeler sees as feedback: one row per (worker, task), outcome, severity, rank; filled by the ladder consumer; never a reviewer id or a gold answer (decision #75) |
+| `admin_audits` | The blind second-admin sample of Rapid Resolve decisions: both admins' choices, agreed, settled; the row is opened by the ladder consumer from `DisputeResolved` (decision #61) |
+| `score_events` | Append-style log of every ladder fact (`gold_pass`, `gold_fail`, `gold_overturned` (decision #54), `check_pass`, `check_fail`, `recheck_pass`, `recheck_fail`, `status_change`, `reviewer_upheld` / `reviewer_overturned` (decision #63)); `UNIQUE (source_event_id, worker_id, kind)` makes consumption idempotent |
 | `worker_task_index` | Read model of who labeled what (from `LabelSubmitted`) |
 | `sagas` | Probation and cut-off recheck sagas with per-shard cursors |
 | `consumed_events` | Dedupe table for identity-side consumers that do not write `score_events` |
@@ -399,7 +404,7 @@ Notes:
 
 `PgTaskEngine.claim` → `_claim_any` → `_claim_on`:
 
-1. Load the project (cached 30 s, `corpus/common/projects.py`) and the worker's status (Redis cache, section 6.2). Pick the pool.
+1. Load the project (cached 30 s, `corpus/common/projects.py`) and the worker's status (Redis cache, section 6.2). Pick the pool. A `draft` project hands out no work and an `archived` one no labeling or gold work (review and recheck go on): the claim returns 204 after the permission check (decision #51).
 2. Check the best-effort lease cap (4.8).
 3. Walk shards in `claim_order()`. On each shard, in one transaction, run `_CLAIM_SQL`:
    ```sql
@@ -414,11 +419,11 @@ Notes:
    `SKIP LOCKED` means concurrent claimers never wait on each other's candidate rows. `LIMIT 1` locks only the row actually leased (decision #20; the original `LIMIT 8` gave spurious 204s under contention, FINDING-001/101). The gold variant filters on `assigned_worker = worker`.
 4. Re-check the candidate's bucket with `assert_bucket_active` (`FOR SHARE`). If the bucket was fenced in between, add the task to the skip list and try again (up to 4 candidates per shard).
 5. Lease it: `state='leased'`, `lease_version = lease_version + 1`, `leased_by`, `lease_expires_at = now() + lease_seconds` (database clock); insert a `leases` row; emit `TaskLeased` to the outbox. All in the same transaction.
-6. For `review`/`recheck` leases, attach `label_under_review` = the parent label's **payload only**. The labeler's identity is never sent. `double_label` leases never include the first label (blind).
+6. Every lease carries `project` (a `ProjectBrief`: name, classes with EN/ES labels and colors, instructions, `multi_label`, `config_version`, class examples, `fix_allowed`; decision #46). For `review`/`recheck` leases, attach `label_under_review` = the parent label's **payload only**, always as a JSON object. The labeler's identity is never sent. `double_label` leases never include the first label (blind).
 7. If no shard has a task, return `None` (HTTP 204). An unavailable shard is skipped; only if every shard is unreachable does the claim raise `Unavailable`.
 8. For a `trial` worker with nothing queued, `GoldAllocator.allocate` creates gold tasks and the claim retries once.
 
-**Gold allocation** (`corpus/core/tasks/gold.py`, `behavior.md` §3a). It fans out to every shard to find gold tasks the worker already has and the project's gold assets, orders the remaining assets by `sha256(worker_id.bytes + asset_id.bytes)` (deterministic, different per worker), and inserts `trial_size - had` gold tasks with `ON CONFLICT DO NOTHING` on `tasks_gold_once (assigned_worker, asset_id)`. So concurrent calls converge and nobody sees the same gold asset twice. If the project has fewer gold assets than `trial_size`, it logs a warning and the claim returns 204. If any shard is unreachable it raises `Unavailable`, because it cannot count safely.
+**Gold allocation** (`corpus/core/tasks/gold.py`, `behavior.md` §3a). It fans out to every shard to find gold tasks the worker already has and the project's gold assets, orders the remaining assets by `sha256(worker_id.bytes + asset_id.bytes)` (deterministic, different per worker), and inserts `trial_size - had` gold tasks with `ON CONFLICT DO NOTHING` on `tasks_gold_once (assigned_worker, asset_id)`. Gold assets with `gold_flagged` are skipped, a worker's still-queued task on one does not count (a replacement is allocated) and the gold claim never hands it out (decision #54). So concurrent calls converge and nobody sees the same gold asset twice. If the project has fewer gold assets than `trial_size`, it logs a warning and the claim returns 204. If any shard is unreachable it raises `Unavailable`, because it cannot count safely.
 
 ### 4.5 Leases and fencing tokens
 
@@ -427,6 +432,8 @@ Notes:
 - Expiry uses the database clock (`lease_expires_at < now()`), never a client or pod clock.
 - The **sweeper** (`sweep_expired`, `sweep_forever`, run by `python -m corpus.cli sweeper`) returns expired leases to `queued` every second per shard, in batches of up to 1,000, with `FOR UPDATE SKIP LOCKED`, an `owned_buckets FOR SHARE` check for every bucket it touches, and a `LeaseExpired` event for each.
 - **Release** (`release`) gives a lease back early. It is idempotent (operation `release`), requires a matching token, sets the task to `queued`, and emits `LeaseExpired` (there is no `LeaseReleased` event in `events.json`; decision #15). It returns whether the call was a replay so the API can set `Idempotent-Replay` (FINDING-203, decision #26).
+- **Skip** (UI stage step 8, decisions #74). `release` with `skip: true` also appends the worker to `excluded_workers`, records a `task_skips` row (reason `cant_see`, `not_sure`, `image_broken`, `other`) and emits `TaskSkipped` next to `LeaseExpired`; a skipped task never comes back to that worker. Gold (trial) tasks cannot be skipped. Three `image_broken` skips by different workers flag the asset (`assets.broken_flagged`, event `AssetBrokenFlagged`; it is still handed out). The asset row is locked before counting.
+- **Late submit** (decision #72). A submit with a lease that expired is still accepted when the task is `queued` (or still `leased` to this worker, expired), `lease_version` still equals the presented token, the last `leases` row is this worker's and ended at most 30 minutes ago, and the worker did not skip it. The engine re-leases (`lease_version + 1`, a `leases` row, `TaskLeased`) and submits in the same transaction; the label keeps the presented token, `SubmitResult.late` is true. Any claim by someone else bumped the version first, so the old token fails with `LEASE_MISMATCH`; older than 30 minutes is `LEASE_EXPIRED` / `INVALID_STATE`. Races against the sweeper and a re-claimer are tested (`corpus/core/tasks/tests/test_skip_late.py`).
 
 ### 4.6 Submit
 
@@ -508,7 +515,7 @@ The task engine and the review service both use it.
 
 ### 4.12 Asset URLs
 
-The engine returns raw S3 keys in `Lease.asset` (`thumb_url = renditions["thumb"]`, `media_url = s3_key`). The API replaces any value that does not start with `http(s)://` with a 5-minute presigned GET on bucket `{resource_prefix}-media` (`corpus/api/app.py` `presign`, `PRESIGN_EXPIRY_S = 300`). An optional `engine.url_signer` hook can replace this.
+The engine returns raw S3 keys in `Lease.asset` (`thumb_url = renditions["thumb"]`, `media_url = s3_key`, `work_url = renditions["work"]` or the original when an asset has no work rendition, decision #55; boxes stay in original pixels). The API replaces any value that does not start with `http(s)://` with a presigned GET on bucket `{resource_prefix}-media` that lasts at least as long as the lease (`corpus/api/app.py` `presign_lease`, decision #50). An optional `engine.url_signer` hook can replace this.
 
 ---
 
@@ -530,7 +537,8 @@ The engine returns raw S3 keys in `Lease.asset` (`thumb_url = renditions["thumb"
 |---|---|---|---|---|
 | `bbox_iou` | 2 | `boxes` | Sum of matched IoU ÷ max(box counts); unmatched boxes count 0 | Same count per class, every box matched within its class, every matched IoU ≥ `iou_min` (default 0.9) |
 | `segment_overlap` | 2 | `segments` | Same structure with temporal IoU | Same rule with `overlap_min` (default 0.8), keyed on `label` |
-| `classify_exact` | 1 | `cls` | 1 or 0 | Exact, case-sensitive equality |
+| `classify_exact` | 1 | `cls` (classify@1) | 1 or 0 | Exact, case-sensitive equality |
+| `tags_jaccard` | 1 | `tags` (classify@2) | \|A∩B\| ÷ \|A∪B\| over the tag sets | score ≥ `jaccard_min` (default 0.8, per project) (decision #48) |
 | `freeform_exact` | 1 | `text` | 1 or 0 | Equality after NFKC, casefold and whitespace collapse |
 
 Properties:
@@ -567,6 +575,8 @@ Checks, in order: reviewer status must be `reviewer`; task kind is `review` or `
 
 Always: insert `reviews`, review task `leased → submitted → approved`, emit `ReviewRecorded`; on reject also `DisputeOpened`. The labeler's id is never in the response or an error message. **Rejected work is never reassigned automatically**; it waits for an admin.
 
+**Fix (UI stage, decision #52).** `decision: "fix"` with `corrected_payload` (validated like a submit). `corpus/core/review/fix.py score_fix` compares the label with the correction using the project comparer: agreed = **minor** (the Approve row above: labeler paid, `check_pass` / `recheck_pass`), not agreed = **major** (the Reject row above: a dispute carrying the correction). The review row has `decision='fix'` and `outcome` approve/reject; the correction goes to `label_corrections`; a `LabelCorrected` event follows `ReviewRecorded` (which now carries `outcome` and `correction_id`). The result returns `correction_id`, `severity`, `score`. `POST /v1/reviews/{ref}/preview-fix` runs the same checks and the same scoring read-only, for the reviewer's live minor/major badge. Single-choice classification (`classify@1`, `fix_allowed` false) has no fix: a reject there names the correct class in `corrected_payload` (required when the project defines classes; decision #47), stored as the correction.
+
 Inputs that cannot be stored are refused up front (FINDING-205, decision #28): a token outside 64-bit range, a NUL in `reason` (422), and the same Idempotency-Key checks as submit.
 
 ### 5.5 Disputes
@@ -588,13 +598,43 @@ A unique partial index allows at most one open dispute per task.
 |---|---|
 | Approve | Task → `approved`; `work_ledger(approved)` if none exists, **except gold** (decision #3, invariant I11); dispute resolved; `DisputeResolved` |
 | Reject | Task → `rejected`; `export_exclusions(label, 'admin_rejected')`; ledger `reversal` if the work was paid; `DisputeResolved` (carries `labeler_id`, so the ladder can count a confirmed failure) |
+| Accept correction (decision #53) | Only on a dispute whose review carries a correction (else 422). Task → `approved` with the reviewer's correction (the export uses it), `export_exclusions(label, 'correction_accepted')`, **no** ledger row (a paid task is reversed); the ladder counts a `check_fail` / `recheck_fail` |
+| Approve + `gold_wrong` (decision #54) | Only on `gold_failed`. As Approve, plus `assets.gold_flagged`, `disputes.choice='gold_wrong'`; the ladder records `gold_overturned`: the fail counts as a pass and a worker whose only fail it was returns to `trial` (or `standard` if the passes now reach `trial_size`). Flagged gold is no longer allocated or claimed |
+
+`DisputeResolved` also carries `reviewer_id`, `correction_id`, `gold_wrong` and `project_id` (for reviewer grading in step 7). Which payload an approved task exports is decided by `corpus/core/review/export_rule.py` (decision #56): the latest applied correction (minor fix or accepted), else the original unless excluded.
 
 Details:
 - After a recheck reject the exclusion row already exists (keyed on `label_id`), so an admin reject adds nothing new and an admin approve keeps the reversal (v0 behaviour, a question for the stakeholder).
-- An admin approving a `gold_failed` dispute leaves the worker `trial_failed`; there is no ladder path back (noted in `handoff/reviewer-core.md`).
-- There is no check that the admin is not the labeler; v0 auth is a header.
+- A plain admin approve of a `gold_failed` dispute leaves the worker `trial_failed`; `gold_wrong` is the path back (decision #54).
+- An admin who is the labeler or the reviewer of the disputed work gets 403 `WORKER_NOT_ALLOWED` (decision #57; v0 auth is still a header, so "the admin" is the `X-Worker-Id`).
 
 **Listing disputes.** `list_open_disputes` always scans every shard for open disputes in buckets the shard actively owns, merges by `(created_at, dispute_id)` and cuts to `limit` (max 1,000 at the API). The `opensearch` argument is accepted and ignored (decision #6). So `openapi.yaml`'s "from the OpenSearch read model" is not what the code does; the read model exists (section 8) but the API does not read it.
+
+### 5.6a Decision cards and Rapid Resolve (UI stage step 6, decisions #57 to #66)
+
+Code: `corpus/core/review/decisions.py` (`PgDecisionService`), `corpus/core/review/service.py` (`apply_resolution`), contract `behavior.md` §6a, `openapi.yaml`, examples `docs/contracts/decisions-examples.json`.
+
+A **card** is one decision over the one or two disputes that belong together, all in one bucket, so a card is read and resolved in **one shard transaction**. `card_ref = c + bucket + COALESCE(ref_id, dispute_id)`: both disputes of a disagreement share the pair id, a review reject or recheck fail the review id, a gold fail its own id. Five types: disagreement, review_reject, major_fix (a review reject whose review has a correction), recheck_fail, gold_fail. Each offers at most four choices with a fixed key:
+
+| Card | Choices (key) → resolution applied to each dispute |
+|---|---|
+| disagreement | A is right (1): A approve, B reject; B is right (2): the reverse; Both fine (3): both approve; Both wrong (4, note): both reject |
+| review_reject | Uphold (R): reject; Overturn (A): approve |
+| major_fix | Use correction (C): `accept_correction`; Keep original (A): approve; Both wrong (R, note): reject |
+| recheck_fail | Uphold (R): reject; Overturn (A): approve |
+| gold_fail | Fail stands (R): reject; Pass them (A): approve; Gold answer is wrong (G, note): approve + `gold_wrong` |
+
+`GET /v1/admin/decisions` returns up to 20 ready cards (presigned work image for 15 minutes, every label, the comparer's `explain()` per-box picture, score, labeler card with status, agreement rate, open disputes and fails this week, reviewer upheld rate, a suggestion, the choices). It merges shard scans oldest first and skips cards held by another admin (Redis `dhold:{card_ref}`, 60 s, best effort) and cards about the caller's own work or review. `POST .../resolve` locks every dispute of the card in `dispute_id` order and resolves each through the same `apply_resolution` as the dispute route (all or none); a second resolve is 409, the same key replays, the admin being the labeler or reviewer is 403 (on the old route too; checker clause I4). `POST .../bulk` re-runs the queue's filter, refuses with 409 unless the count equals `expected_count` (at most 200), then resolves card by card with a key derived from the card. `GET /v1/admin/stats/resolve` has the median decision time, the open queue per type, suggestion acceptance, the admin agreement rate and the reviewers' upheld rates (flagged below 85 % over the last 100 calls). `GET /v1/admin/disputes/{ref}` returns the dispute with the same card, also when resolved; `?state=resolved` pages through resolved disputes by keyset.
+
+Suggestions (`suggest(card)`, pure): a gold fail within 0.05 below the comparer threshold → "Pass them"; a review reject from a reviewer with at least 50 graded calls and 95 % upheld → "Uphold". They are hidden on every card whose `unit_hash(card_ref + "audit") < 5 %`. Rapid-mode decisions on such cards open an `admin_audits` row (ladder consumer); another admin sees the card blind with `audit: true` and answers with `audit: true`; the answer is only recorded. The ladder also turns each admin decision on a reviewer's reject into `reviewer_upheld` / `reviewer_overturned` (`reviewer_stats`). Measured: `GET /v1/admin/decisions` with 10,000 open disputes p95 45 ms (decision #62).
+
+### 5.6b Progress, export and bulk dry run (UI stage steps 9 and 10, decisions #81 to #87)
+
+**Progress** (`corpus/core/progress.py`, `GET /v1/admin/progress?project_id=&days=`): totals of work tasks (kind `label` or `double_label`) per state, non-gold assets, approval rate (approved ÷ approved + rejected), agreement rate (agreed pairs ÷ compared pairs), labels per UTC day (zero-filled) and the classes people disagree on most (from the newest 200 disagreeing pairs per project, through the comparers' `explain()`), grouped by vendor and then project. Each shard answers one snapshot grouped by bucket; a bucket is taken from the shard the router's map names, and a bucket mid-move is read alone through `router.with_bucket`; an unreadable shard is a 503. Cached 30 s. **The 53M-task timing was not done** (decision #82): the aggregate is a full scan, so the rollup or OpenSearch path is likely needed there and is deferred; `scripts/time_progress.py` gives the number in one command.
+
+**Export** (`corpus/core/export.py`, `docs/contracts/export.md`): `POST /v1/admin/exports` starts a job for one project, `GET /v1/admin/exports/{id}` shows status, progress and, when done, a presigned download link (15 minutes). The job runs in the API process, beats a heartbeat (a job silent for 60 s shows as failed), reads each bucket in keyset pages through `router.with_bucket` + `bucket_read`, and streams a multipart upload to S3 (`exports/{project}/{job}.jsonl`). One line per approved work task, `export_version: 1`, the latest applied correction else the original (rule `pick_export`), no worker, reviewer or admin id. Checker clause I13 (`check_export`) verifies a file against the databases.
+
+**Bulk and suggestions** (`corpus/core/review/decisions.py`): `POST /v1/admin/decisions/bulk` accepts `dry_run: true` (count, `capped`, first 6 cards; writes nothing; no key, note or count needed). The retried-bulk count only counts disputes in owned buckets, once. On every resolve the server stores what it would have suggested in `disputes.features.suggestion`, and `GET /v1/admin/stats/resolve` reports `suggestions_made`, `suggestions_matched` and accuracy (also on audited cards, where nobody saw the suggestion).
 
 ### 5.7 Admin flow end to end
 
@@ -650,6 +690,7 @@ stateDiagram-v2
   [*] --> trial
   trial --> standard: trial_size gold passes (default 100), no fails
   trial --> trial_failed: any gold fail
+  trial_failed --> trial: admin rules the only failed gold answer wrong (gold_wrong)
   standard --> reviewer: at least 200 checks and at most 1% failed, not flagged
   standard --> probation: confirmed spot-check failure
   reviewer --> probation: confirmed spot-check failure
@@ -669,10 +710,13 @@ How each fact is counted (`PgLadder.handle_event`):
 | `GoldScored{passed:false}` | `gold_fail` | → `trial_failed` |
 | `ConsensusCompared{agreed:true}` | `check_pass` for **both** workers (one transaction each) | `checks_passed + 1`; promotion check |
 | `ConsensusCompared{agreed:false}` | nothing yet | The admin decides |
-| `ReviewRecorded{approve}` | `check_pass`, or `recheck_pass` if a recheck | |
-| `ReviewRecorded{reject}` | nothing yet | Only an admin confirms a failure |
-| `DisputeResolved{reject}` on `review_rejected` or `consensus_disagreement` | `check_fail` | `checks_failed + 1`; from `standard`, `flagged` or `reviewer` → `probation` and start a `probation_recheck` saga |
-| `DisputeResolved` on `recheck_failed` | `recheck_fail` (reject) or `recheck_pass` (approve) | Counted on the matching saga |
+| `ReviewRecorded{approve}` or a minor fix (`outcome: approve`) | `check_pass`, or `recheck_pass` if a recheck | The ladder switches on `outcome`, falling back to `decision` (decision #52) |
+| `ReviewRecorded{reject}` or a major fix (`outcome: reject`) | nothing yet | Only an admin confirms a failure |
+| `DisputeResolved{reject \| accept_correction}` on `review_rejected` or `consensus_disagreement` | `check_fail` | `checks_failed + 1`; from `standard`, `flagged` or `reviewer` → `probation` and start a `probation_recheck` saga |
+| `DisputeResolved` on `recheck_failed` | `recheck_fail` (reject, accept_correction) or `recheck_pass` (approve) | Counted on the matching saga |
+| `DisputeResolved{approve, gold_wrong}` on `gold_failed` | `gold_overturned` | The fail counts as a pass; with no other open fail `trial_passes` := effective passes and `trial_failed` → `trial` (or `standard` at `trial_size`). A fail that arrives after its overturn counts as a pass (decision #54) |
+| `DisputeResolved` on `review_rejected` / `recheck_failed` with a `reviewer_id` (decision #63) | `reviewer_upheld` or `reviewer_overturned` (not a worker-status fact) | `reviewer_stats` calls / upheld / overturned bump in the same transaction; `uphold` / `use_correction` = upheld, `overturn` / `keep_original` / `both_wrong` = overturned |
+| `DisputeResolved` with `mode = rapid` on an audit-sampled `card_ref` (decision #61) | — | `admin_audits` row opened (`ON CONFLICT (card_ref) DO NOTHING`) |
 | `DisputeResolved{approve}` on a check dispute | nothing | §7 read literally: an admin approval is not a check pass |
 | `WorkApproved` or `DisputeResolved{approve}` | maybe a late recheck | Ruling #13, below |
 
@@ -733,11 +777,37 @@ A `check_fail` arriving while the worker is on probation is tagged with the runn
 
 ### 6.5 `worker_task_index`
 
-An identity table `(worker_id, task_id, bucket, label_id, created_at)` built from `LabelSubmitted` events. The SPEC intended it as the source for a worker's history. In the code it is written by the ladder's own consumer (`PgLadder._index_label`), not by a separate `worker-task-index` consumer group as `behavior.md` §9 lists. The schema comment states it is **not authoritative** for rechecks; the sagas fan out to every shard by `worker_id` instead (index `label_versions_worker_idx`). It is a dashboard read model.
+An identity table `(worker_id, task_id, bucket, label_id, created_at, status)` built from `LabelSubmitted` events (`status`: the last known outcome, decision #76, used for the daily summary and the recent labels). The SPEC intended it as the source for a worker's history. In the code it is written by the ladder's own consumer (`PgLadder._index_label`), not by a separate `worker-task-index` consumer group as `behavior.md` §9 lists. The schema comment states it is **not authoritative** for rechecks; the sagas fan out to every shard by `worker_id` instead (index `label_versions_worker_idx`). It is a dashboard read model.
 
 ### 6.6 Throughput note
 
 **Builder measurement** (`handoff/ladder-identity.md`): a saga advances one page of 200 labels per shard per second, so a worker with 1M labels needs about 20 minutes per shard scan.
+
+### 6.7 Admin worker actions, reviewer flag and labeler feedback (UI stage steps 7 and 8, decisions #68 to #80)
+
+Code: `corpus/identity/ladder.py` (`admin_set_status`, the feedback consumer), `corpus/identity/workers.py` (`PgWorkerService`), `corpus/core/tasks/gold.py` (`trial_capacity`), contract `openapi.yaml`, examples `docs/contracts/workers-feedback-examples.json`.
+
+**Admin status actions.** `POST /v1/admin/workers/{id}/status {action, expected_status_version, note, clear_flag?, project_id?}` with an `Idempotency-Key`. One identity transaction (worker row, then sagas): an **`admin_override` fact** in `score_events` (admin id, note, action, from, to; keyed `uuid5(LADDER_NS, "admin:{admin}:{key}")`, so a retry replays), the usual `status_change` (reason `admin_override`), the worker update and the saga start; after commit the status cache is dropped and `WorkerStatusChanged` is published.
+
+| Action | From → to | Also |
+|---|---|---|
+| `probation` | standard, flagged, reviewer → probation | starts `probation_recheck` (409 if one is already active) |
+| `cut_off` | any but cut_off → cut_off | starts `cutoff_recheck` (409 if active) |
+| `reinstate` | trial_failed → trial | `trial_passes` 0; needs `trial_size` unseen gold assets for the worker, else 409 `NOT_ENOUGH_GOLD`; the old trial no longer counts (`workers.trial_reset_seq`, `trial_reset_at`) |
+| `reinstate` | cut_off → standard, flagged | exclusions, reversals and rejections stay; running sagas are not cancelled |
+| `reinstate` | flagged → standard | flag cleared only with `clear_flag` |
+| `promote` | standard, flagged → reviewer | bypasses the promotion thresholds |
+| `demote` | reviewer → standard, flagged | the flag stops automatic re-promotion |
+
+An admin cannot act on their own worker (403); a stale `expected_status_version` is 409; a same-key retry replays even after the status moved on. Invariant **I8** replays the `admin_override` fact (`_admin_override_ok`), counts gold facts only since the last trial reset (`score_events.seq`), and skips the "meets promotion" clause when the last change was an override.
+
+**Worker reads.** `GET /v1/admin/workers` (keyset, filters status / country / flagged / q), `/{id}` (status, flag, trial passes and size, checks and fail %, reviewer upheld rate with the flag below 85 % over the last 100 calls, saga progress, recent labels, open disputes, `allowed_actions`), `/{id}/history` (facts, admin overrides with admin and note, saga milestones).
+
+**Reviewer grading** is the step 6 mechanism (#63): `reviewer_stats` and one `reviewer_upheld` / `reviewer_overturned` fact per `DisputeResolved`; the `detail` of an overturned fact also keeps the task ref, the call (reject or fix) and the admin's note, which feed `GET /v1/workers/me/reviewer-calls` ("Calls changed by an admin").
+
+**Labeler feedback.** The ladder consumer fills `worker_feedback` (one row per worker and task, an order-independent upsert with a `rank`, deduped in `consumed_events`) from `ReviewRecorded`, `LabelCorrected`, `DisputeResolved` and `GoldScored`. `GET /v1/workers/me/feedback` pages it, `POST .../feedback/seen` marks it read (`workers.feedback_seen_at`), `GET .../feedback/{task_ref}` is one single-shard read (original, correction, reason chips and note, admin note, project brief; 404 unless the caller is the labeler; never a reviewer id, never a gold answer). `GET /v1/workers/me` adds `trial_size`, `labels_today`, `approved_today`, `corrected_today` in the worker's own time zone (`workers.timezone`, set once with `POST /v1/workers/me/timezone`, IANA-validated) from `worker_task_index.status`.
+
+**Local demo.** `corpus/localseed` adds a trial-failed worker (Fay) and a cut-off worker (Cal) next to Ana (probation) and Tom (trial), and gives `test` three reviewed labels (approved, minor-fixed, rejected then overturned by `admin`), so the labeler has feedback and the reviewer has a changed call.
 
 ---
 
@@ -864,19 +934,23 @@ Topic `corpus.events` (`Settings.events_topic`). Envelope (`interfaces.EventEnve
 | `TaskCreated` | Ingest, follow-up children, gold allocation, saga rechecks | Read model |
 | `TaskLeased` | Claim | Read model |
 | `LeaseExpired` | Sweeper and release | Read model |
-| `LabelSubmitted` | Submit | Ladder (`worker_task_index`), read model |
-| `GoldScored` | Gold submit | Ladder |
+| `TaskSkipped` | Release with `skip` (reason; decision #74) | — |
+| `AssetBrokenFlagged` | The third `image_broken` skip of an asset (decision #74) | — (not shown on the progress page yet) |
+| `LabelSubmitted` | Submit (`late: true` for a late submit) | Ladder (`worker_task_index`), read model |
+| `GoldScored` | Gold submit | Ladder (trial facts, `worker_feedback` for gold items) |
 | `DoubleLabelRequested` | Label submit (sampled) | — |
 | `ConsensusCompared` | Double-label submit | Ladder |
-| `ReviewRecorded` | Review / recheck decide | Ladder |
+| `ReviewRecorded` | Review / recheck decide (`decision` approve/reject/fix, `outcome`, `correction_id`) | Ladder |
+| `LabelCorrected` | Review fix, or a classify@1 reject naming the class (decision #52) | Ladder (`worker_feedback`, `worker_task_index.status`; decision #75) |
 | `DisputeOpened` | Gold fail, disagreement, review or recheck reject | Read model |
-| `DisputeResolved` | Admin resolve | Ladder, read model |
+| `DisputeResolved` | Admin resolve (`resolution` approve/reject/accept_correction, `reviewer_id`, `correction_id`, `gold_wrong`, `project_id`, `choice`, `card_ref`, `mode`, `resolution_note`) | Ladder (check facts, `reviewer_upheld/overturned`, admin audit rows, `worker_feedback`), read model |
 | `WorkApproved` | Ledger approval | Ladder (late approvals) |
 | `WorkReversed` | Ledger reversal | — |
 | `RecheckQueued` | Sagas | — |
-| `WorkerStatusChanged` | Ladder (identity; published directly, no identity outbox) | — |
+| `WorkerStatusChanged` | Ladder and the API's admin actions (identity; published directly, no identity outbox; `reason: admin_override` adds `admin_id`, `action`) | — |
 | `BucketMoved`, `ShardProvisioned` | Rebalancer (identity) | — |
 | `AssetIngested` | Ingest | — |
+| `ExportFinished` | The export job ends (identity; `job_id`, `project_id`, `status`, `rows`, `bytes`, `error`; no people ids; decision #83) | — |
 
 Every consumer also includes the audit sink and the metrics counter, which take every event.
 
@@ -943,8 +1017,8 @@ flowchart TD
   F -- no --> X
   F -- yes --> G["Gold answer from metadata or {key}.gold.json sidecar"]
   G --> H["ffprobe -> media type and size"]
-  H --> I["ffmpeg first-frame thumbnail, longest side <= 320 px"]
-  I --> J["Copy original to media/orig/{sha} (skip if present), put thumbs/{sha}.jpg"]
+  H --> I["ffmpeg first-frame thumbnail, longest side <= 320 px; images also a 1280 px work/{sha}.webp"]
+  I --> J["Copy original to media/orig/{sha} (skip if present), put thumbs/{sha}.jpg and work/{sha}.webp"]
   J --> K["DynamoDB conditional put on sha256 + project"]
   K --> L["On the owning shard (with_bucket + bucket_tx): INSERT assets ON CONFLICT (project_id, sha256) DO NOTHING"]
   L --> M{"Newly inserted?"}
@@ -954,7 +1028,9 @@ flowchart TD
 
 Details:
 - `asset_id = uuid5(namespace, f"{project_id}:{sha256}")`, so DynamoDB, Postgres and replays always agree.
-- `assets.s3_key = orig/{sha}` and `renditions = {"thumb": "thumbs/{sha}.jpg"}`. Same bytes in two projects make two assets sharing one original.
+- `assets.s3_key = orig/{sha}` and `renditions = {"thumb": "thumbs/{sha}.jpg", "work": "work/{sha}.webp"}`. Same bytes in two projects make two assets sharing one original.
+- The work rendition (decision #55) is images only: WebP, long side at most 1280 px (never upscaled), quality 80, made with Pillow or else ffmpeg's libwebp, same orientation as the stored width/height. If neither can make it the asset simply has no `work` key and leases fall back to the original.
+- Admin gold uploads (`POST /v1/admin/projects/{id}/gold-uploads`, decision #51) validate the gold answer and write `{key}.gold.json` into the drop bucket before handing out the presigned PUT, so ingest always finds the sidecar.
 - Gold assets get the asset row and `AssetIngested` but **no task**; gold tasks are created per trial worker at claim time. Ingest must supply at least `trial_size` gold assets per project; it does not check this.
 - Permanent failures (checksum mismatch, missing metadata, unknown project, undecodable media, bad gold JSON) are sent to the DLQ explicitly and the message is deleted. Transient failures raise; the message stays and SQS redrives it after 5 receives.
 - The thumbnail and original copies happen before the Postgres transaction, so a crash leaves only harmless idempotent writes; a replay completes the job. Replaying an SQS message is always harmless.
@@ -984,11 +1060,35 @@ The API is a stateless FastAPI app. It keeps no state of its own, so pods can be
 | `GET /metrics` | — | Prometheus text | 200 |
 | `POST /v1/tasks/claim` | `X-Worker-Id` | `ClaimRequest {project_id, role}` → `Lease` | 200; 204 no task; 403 `WORKER_NOT_ALLOWED`; 429 `TOO_MANY_LEASES`; 503 |
 | `POST /v1/tasks/{task_ref}/submit` | `X-Worker-Id`, `Idempotency-Key` | `SubmitRequest {lease_token, schema_id, schema_version, payload}` → `SubmitResult {label_id, task_ref, next_state}` | 200 (incl. replay); 403; 404; 409 `LEASE_EXPIRED` / `LEASE_MISMATCH` / `INVALID_STATE` / `IDEMPOTENCY_CONFLICT`; 422; 503 |
-| `POST /v1/reviews/{task_ref}/decide` | `X-Worker-Id`, `Idempotency-Key` | `ReviewRequest {lease_token, decision, reason}` → `ReviewResult {review_id, task_ref, reviewed_task_ref, reviewed_task_state, dispute_ref}` | 200; 403; 404; 409; 422; 503 |
-| `POST /v1/tasks/{task_ref}/release` | `X-Worker-Id`, `Idempotency-Key` | `{lease_token}` → `{task_ref, released: true}` | 200; 404; 409; 422; 503 |
-| `GET /v1/workers/me` | `X-Worker-Id` | → `WorkerStatusView {worker_id, status, status_version, flagged, trial_passes, checks_passed, checks_failed}` | 200; 404 for an unknown worker |
-| `GET /v1/admin/disputes?limit=&kind=` | `X-Admin: 1` | → `DisputeView[]` (limit 1 to 1,000, default 50) | 200; 403 |
-| `POST /v1/admin/disputes/{dispute_ref}/resolve` | `X-Worker-Id` (the admin), `X-Admin: 1`, `Idempotency-Key` | `ResolveRequest {resolution, note}` → `ResolveResult {dispute_ref, task_ref, task_state}` | 200; 403; 404; 409 `INVALID_STATE` / `IDEMPOTENCY_CONFLICT`; 422; 503 |
+| `POST /v1/reviews/{task_ref}/decide` | `X-Worker-Id`, `Idempotency-Key` | `ReviewRequest {lease_token, decision (approve/reject/fix), reason, corrected_payload}` → `ReviewResult {review_id, task_ref, reviewed_task_ref, reviewed_task_state, dispute_ref, correction_id, severity, score}` | 200; 403; 404; 409; 422; 503 |
+| `POST /v1/reviews/{task_ref}/preview-fix` | `X-Worker-Id` | `{lease_token, corrected_payload}` → `{severity: minor/major, score}` (read-only, decision #52) | 200; 403; 404; 409; 422; 503 |
+| `POST /v1/tasks/{task_ref}/release` | `X-Worker-Id`, `Idempotency-Key` | `{lease_token, skip?, reason?}` → `{task_ref, released: true}` (`skipped: true` with skip; decision #74) | 200; 404; 409; 422; 503 |
+| `GET /v1/workers/me?project_id=` | `X-Worker-Id` | → `WorkerMe` (`WorkerStatusView` + `timezone`, `trial_size`, `today`, `labels_today`, `approved_today`, `corrected_today`, `feedback_unseen`, `corrections_unseen`; decision #76) | 200; 404 for an unknown worker or project |
+| `POST /v1/workers/me/timezone` | `X-Worker-Id` | `{tz}` → `{timezone}` (IANA, set once) | 200; 409; 422 |
+| `GET /v1/workers/me/feedback?limit=&cursor=` | `X-Worker-Id` | → `FeedbackPage {items, next_cursor, unseen, corrections_unseen}` (decision #75) | 200; 422 |
+| `POST /v1/workers/me/feedback/seen` | `X-Worker-Id` | `{up_to?}` → `{seen_at, unseen}` | 200 |
+| `GET /v1/workers/me/feedback/{task_ref}` | `X-Worker-Id` | → `FeedbackDetail {feedback, asset, project, original, corrected, reason, admin_note}` (decision #77) | 200; 404 |
+| `GET /v1/workers/me/reviewer-calls?limit=&cursor=` | `X-Worker-Id` | → `ReviewerCalls {summary, items, next_cursor}` (decision #78) | 200; 403 |
+| `GET /v1/admin/workers?status=&country=&flagged=&q=&limit=&cursor=` | `X-Admin: 1` | → `WorkerPage {items, next_cursor}` (decision #73) | 200; 403; 422 |
+| `GET /v1/admin/workers/{id}` | `X-Admin: 1` | → `WorkerDetail` | 200; 403; 404 |
+| `GET /v1/admin/workers/{id}/history?limit=&cursor=` | `X-Admin: 1` | → `HistoryPage {items, next_cursor}` | 200; 403; 404; 422 |
+| `POST /v1/admin/workers/{id}/status` | `X-Worker-Id`, `X-Admin: 1`, `Idempotency-Key` | `{action, expected_status_version, note, clear_flag, project_id}` → `WorkerActionResult {action, from_status, to_status, saga, message, worker}` (decisions #68 to #71) | 200; 403; 404; 409 `INVALID_STATE` / `NOT_ENOUGH_GOLD` / `IDEMPOTENCY_CONFLICT`; 422 |
+| `GET /v1/admin/disputes?state=&limit=&kind=&cursor=` | `X-Admin: 1` | open (default) → `DisputeView[]` (limit 1 to 1,000, default 50; now with `card_ref`, `project_id`); `state=resolved` → `{items, next_cursor}` newest first, keyset | 200; 403; 422 |
+| `GET /v1/admin/disputes/{dispute_ref}` | `X-Admin: 1` | → `{dispute, card}` (decision #59) | 200; 403; 404 |
+| `GET /v1/admin/decisions?order=&project_id=&labeler_id=&kind=&class_pair=&limit=&exclude=` | `X-Worker-Id`, `X-Admin: 1` | → `{cards: DecisionCard[], queue_size}` (up to 20, max 50) | 200; 403; 422; 503 |
+| `POST /v1/admin/decisions/{card_ref}/hold` | `X-Worker-Id`, `X-Admin: 1` | → `{held, held_by, ttl_s, skipped}` | 200; 403; 404 |
+| `POST /v1/admin/decisions/{card_ref}/resolve` | `X-Worker-Id`, `X-Admin: 1`, `Idempotency-Key` | `{choice, reasons[], note, decision_ms, mode, suggestion_shown, suggestion_accepted, audit}` → `{card_ref, choice, results[], audit_recorded}` | 200 (incl. replay); 403; 404; 409; 422 |
+| `POST /v1/admin/decisions/bulk` | `X-Worker-Id`, `X-Admin: 1`, `Idempotency-Key` (not for a dry run) | `{filter{kind, project_id, labeler_id, class_pair}, choice, note, expected_count ≤ 200}` or `{…, dry_run: true}` → `{count, resolved, replayed, failed, items[], dry_run, capped, preview[]}` | 200; 400 no key; 403; 409 count mismatch; 422 |
+| `GET /v1/admin/progress?project_id=&days=` | `X-Admin: 1` | → `ProgressReport` (vendors → projects; cached 30 s; decisions #81) | 200; 403; 422; 503 |
+| `POST /v1/admin/exports` | `X-Worker-Id`, `X-Admin: 1`, `Idempotency-Key` | `{project_id}` → `ExportJob` (queued) | 200 (incl. replay); 403; 404; 409 job already active / `IDEMPOTENCY_CONFLICT` |
+| `GET /v1/admin/exports/{job_id}` / `GET /v1/admin/exports?project_id=&limit=` | `X-Admin: 1` | → `ExportJob` (presigned `download_url` when done) / `{jobs[]}` | 200; 403; 404 |
+| `GET /v1/admin/stats/resolve` | `X-Admin: 1` | → `ResolveStats` (+ `suggestions_made`, `suggestions_matched`, `suggestion_accuracy`, `suggestion_accuracy_hidden`) | 200; 403 |
+| `POST /v1/admin/disputes/{dispute_ref}/resolve` | `X-Worker-Id` (the admin), `X-Admin: 1`, `Idempotency-Key` | `ResolveRequest {resolution (approve/reject/accept_correction), note, gold_wrong}` → `ResolveResult {dispute_ref, task_ref, task_state}` | 200; 403; 404; 409 `INVALID_STATE` / `IDEMPOTENCY_CONFLICT`; 422; 503 |
+| `POST /v1/admin/projects` | `X-Worker-Id`, `X-Admin: 1`, `Idempotency-Key` | `ProjectCreate` → `ProjectConfig` (draft by default; idempotent, decision #51) | 200 (incl. replay); 403; 409; 422 |
+| `GET /v1/admin/projects?status=` / `GET /v1/admin/projects/{id}` | `X-Admin: 1` | → `ProjectConfig[]` / `ProjectConfig` | 200; 403; 404; 422 |
+| `PATCH /v1/admin/projects/{id}` | `X-Worker-Id`, `X-Admin: 1` | `ProjectPatch` (only the fields sent, optional `expected_config_version`) → `ProjectConfig` | 200; 403; 404; 409 `CLASS_IN_USE` / `INVALID_STATE`; 422; 503 |
+| `POST /v1/admin/projects/{id}/gold-uploads` | `X-Admin: 1` | `{filename, content_type, sha256, gold_answer}` → `UploadTicket {key, upload_url, method, headers, expires_at}` | 200; 403; 404; 422 |
+| `POST /v1/admin/projects/{id}/class-examples` | `X-Admin: 1` | `{class_id, kind, content_type}` → `ClassExampleTicket` (key recorded, `config_version`) | 200; 403; 404; 409; 422 |
 | `POST /v1/admin/workers` | `X-Admin: 1` | `CreateWorker {worker_id, display_name, country, status}` → `WorkerStatusView` (idempotent on `worker_id`) | 200; 403 |
 | `GET /v1/admin/routing` | `X-Admin: 1` | → `{routing_version, shards:[{shard_id, state, buckets}], migrations_in_flight:[...]}` read from identity | 200; 403; 503 |
 
@@ -1021,6 +1121,7 @@ Every error has the same body: `{"error": {"code": "<CODE>", "message": "<text>"
 | `TOO_MANY_LEASES` | 429 | Lease cap (3) reached |
 | `INVALID_PAYLOAD` | 422 | Schema, storability, or request validation failure |
 | `UNAVAILABLE` | 503 | Shard or identity unreachable, routing did not settle, status kept changing. Safe to retry with the same key. |
+| `CLASS_IN_USE` | 409 | A project class that labels, gold answers or corrections still name cannot be removed (decision #51) |
 | `BAD_REQUEST` | 400 | Header errors (API-only code) |
 | `INTERNAL` | 500 | Anything unexpected; logged with a traceback, generic message |
 | `WRONG_SHARD` | (never sent) | Internal; if it ever escapes it is sent as 503 `UNAVAILABLE` |
@@ -1035,11 +1136,11 @@ The `observe` middleware turns any escaped exception into 503 `UNAVAILABLE` (wit
 
 ### 10.5 Presigning
 
-`presign_lease()` replaces every asset key in a lease with a 5-minute presigned S3 GET (`PRESIGN_EXPIRY_S = 300`) on `{resource_prefix}-media`, path-style, against LocalStack. The default lease is 600 s, so a signed URL can expire before the lease (labeler API gap 8, section 11).
+`presign_lease()` replaces every asset key and class-example key in a lease with a presigned S3 GET on `{resource_prefix}-media`, path-style, against LocalStack. Its lifetime is `lease_presign_ttl()`: the time left on the lease plus 60 s, never below 300 s (`PRESIGN_EXPIRY_S`), so a link never expires before its lease (decision #50; this closed labeler API gap 8).
 
 ### 10.6 Fakes
 
-`corpus/api/fakes.py` has in-memory `TaskEngine`, `ReviewService`, `AdminService`, `Ladder` and `Router` implementations (`make_fake_services()`), used by the API unit tests and by both frontends' Python fake APIs (`web/labeler/dev/fake_api.py`, `web/admin/dev/fake_api.py`).
+`corpus/api/fakes.py` has in-memory `TaskEngine`, `ReviewService` (incl. fix and preview-fix, scored with the real comparers), `AdminService` (accept_correction, gold_wrong), `DecisionService` (cards, hold, resolve, bulk, audits, stats; `add_card` clones `docs/contracts/decisions-examples.json`), `ProjectService` (the same project rules as `PgProjectService`), `Ladder` and `Router` implementations (`make_fake_services()`), used by the API unit tests and by both frontends' Python fake APIs (`web/labeler/dev/fake_api.py`, `web/admin/dev/fake_api.py`).
 
 ---
 
@@ -1062,7 +1163,7 @@ The mode is fixed **at build time** by `CORPUS_API_URL` (`web/labeler/next.confi
 **Demo sign-in** (commit `ce62ef9`, `lib/demo/session.ts` and `middleware.ts` in each app, `api/demo/login` and `api/demo/logout` routes):
 - Labeler account **`test` / `test`**, which signs in as the seeded standard labeler `22222222-2222-4222-8222-222222222222`.
 - Admin account **`admin` / `admin`**.
-- The cookie `corpus_demo_session` is `username.SHA-256(secret:username)`, signed with `DEMO_SESSION_SECRET`, falling back to a public constant. The accounts and passwords are published in the repo. **This is not real authentication**; the code says so.
+- The cookie `corpus_demo_session` (labeler; the admin site uses `corpus_admin_session`) is `username.SHA-256(secret:username)`, signed with `DEMO_SESSION_SECRET`, falling back to a public constant. The accounts and passwords are published in the repo. **This is not real authentication**; the code says so.
 - Unsigned page requests redirect to `/signin?next=...`; unsigned `/api` calls get 401 `SIGN_IN_REQUIRED`.
 
 Demo state lives in each serverless instance's memory, so it can reset on a cold start or differ between instances (`DEPLOY_VERCEL.md` in both apps).
@@ -1126,13 +1227,13 @@ From `handoff/web-labeler.md` and `handoff/web-admin.md`:
 |---|---|---|
 | List a worker's projects | Labeler (claim needs `project_id`) | `GET /v1/workers/me/projects` or similar |
 | Per-project task configuration (e.g. bbox class list) | Labeler | `task_config` on `Lease`, or `GET /v1/projects/{id}` |
-| `trial_size` | Labeler trial progress | Add to `WorkerStatusView` |
-| Skip that does not return the same task | Labeler | `release` with `{"skip": true}` adding the worker to `excluded_workers`, or a cooldown |
+| `trial_size` | Labeler trial progress | **Done** (UI stage step 8): `GET /v1/workers/me` returns `trial_size` per project |
+| Skip that does not return the same task | Labeler | **Done** (decision #74): `release` with `{"skip": true, "reason": ...}` |
 | Self-enrolment / onboarding | Labeler (`/v1/workers/me` is 404 for new workers) | A non-admin enrolment route |
 | Re-sign media for a held lease | Labeler (5-min URL vs 10-min lease) | Presign TTL ≥ lease TTL, or a re-sign endpoint |
-| Grace period for offline submits | Labeler (queued submits can return `LEASE_EXPIRED`) | Server grace or lease extension |
+| Grace period for offline submits | Labeler (queued submits can return `LEASE_EXPIRED`) | **Done** (decision #72): late submit within 30 minutes if the task is still untouched |
 | `lease_seconds_remaining` | Labeler clock skew | Add to `Lease` |
-| `GET /v1/admin/workers?status=&limit=&cursor=` | Admin | Worker list |
+| `GET /v1/admin/workers?status=&limit=&cursor=` | Admin | **Done** (decision #73): worker list, detail, history and status actions |
 | `GET /v1/admin/disputes/{ref}` with presigned asset and competing labels | Admin | Dispute detail |
 | Counts per kind; `state=resolved` filter | Admin | Audit views |
 | Real authentication | Both | Replace `X-Worker-Id` / `X-Admin` headers |
@@ -1207,7 +1308,7 @@ Both frontends deploy to Vercel in demo mode (section 11.1). Per `DEPLOY_VERCEL.
 | Module tests (builders) | `corpus/*/tests/` | Each builder's own tests, against throw-away databases from `corpus/common/testing.py` `temp_cluster(n_shards)` (fresh identity + N shard databases, unique Redis prefix, topic and resource prefix, dropped afterwards) | RAM test Postgres on 16531, Redis, sometimes Redpanda, LocalStack, OpenSearch, Docker |
 | Unit tests | `tests/unit/` | No network: ids and bucket uniformity (chi-square over 100k hashes), error mapping vs openapi, payload schemas, comparers at exact thresholds, API through fakes, the connection-death classifier | nothing |
 | Integration tests | `tests/integration/` | One session-scoped real stack: `temp_cluster(4)`, real `create_app` + lifespan over an httpx ASGI client, outbox relay, `identity-ladder` consumer and OpenSearch read-model consumer | Full compose stack |
-| Invariant checker | `tests/invariants/check.py`, self-test `test_check.py` | Reads every shard, identity, the harness's `acks.jsonl`, metrics ids and audit lines; reports I1 to I12 (`docs/contracts/invariants.md`). Self-test: a clean real run passes, then one seeded violation per invariant must be reported. | Postgres |
+| Invariant checker | `tests/invariants/check.py`, self-test `test_check.py` | Reads every shard, identity, the harness's `acks.jsonl`, metrics ids and audit lines; reports I1 to I12, and I13 for an export file with `check_export` (`docs/contracts/invariants.md`). Self-test: a clean real run passes, then one seeded violation per invariant must be reported. | Postgres |
 | Property tests | `tests/property/test_stateful.py` | A Hypothesis `RuleBasedStateMachine` that predicts every response and the DB state of every task after every step, including duplicated and reordered ladder delivery and real bucket moves; full checker at teardown | Postgres, Redis |
 | Race tests | `tests/race/` | Multi-process races against real services: claim storm, submit floods, review/admin double decides, claims through live fences, two relays at once, regressions for FINDING-001/002 | Postgres, Redis, Redpanda |
 | Stress harness tests | `stress/tests/`, `stress/seed/tests/`, `stress/chaos/tests/` | diskguard, plans, an e2e run against `stress/tests/fake_api.py`, seeder and snapshot, chaos actions | Docker, Postgres |
@@ -1215,7 +1316,7 @@ Both frontends deploy to Vercel in demo mode (section 11.1). Per `DEPLOY_VERCEL.
 
 Every race and property test ends with the full checker (zero violations and zero extra), and any exception that is not a `CorpusError` fails the test (`handoff/property-race-tests.md`).
 
-### 13.2 The twelve invariants
+### 13.2 The thirteen invariants
 
 From `docs/contracts/invariants.md`; checked by `python -m tests.invariants.check --identity <dsn> --run <run_dir> [--metrics ...]`.
 
@@ -1233,12 +1334,13 @@ From `docs/contracts/invariants.md`; checked by `python -m tests.invariants.chec
 | I10 | Every disagreement and every rejection reaches an admin |
 | I11 | Ledger matches state; gold never in the ledger |
 | I12 | Append-only tables reject UPDATE/DELETE outside maintenance; row counts never decrease except on a cleaned source |
+| I13 | An export file agrees with the database: documented fields, no worker / reviewer / admin id, one line per approved work task, the applied correction else the original (`check_export`; decision #87) |
 
 Scale: **builder measurement** (`handoff/property-race-tests.md`) of 20 s on a 1M-task shard, linear in rows. In experiment C it ran over 53.4M tasks.
 
 ### 13.3 Test counts (final full suite)
 
-The final full run of `pytest` (testpaths `tests` and `corpus`, `pyproject.toml`) collected **603 tests: 601 passed, 1 timed out under heavy machine load and passed on 3 reruns, 1 xfailed.** The per-file counts below come from `pytest --collect-only` on the current tree (603 in total, matching the run). The test that timed out is not identified in any repo file.
+The full run of `pytest` (testpaths `tests` and `corpus`, `pyproject.toml`) after the UI stage step 10 collected **986 tests: 986 passed, 0 xfailed** (the per-file counts below are from the earlier 603-test tree and are not refreshed).
 
 | Area | Files | Tests |
 |---|---|---|
@@ -1259,7 +1361,7 @@ The final full run of `pytest` (testpaths `tests` and `corpus`, `pyproject.toml`
 | Race | `tests/race/`: `test_claim_storm.py` 1, `test_submit_races.py` 2, `test_review_admin_races.py` 2, `test_fence_relay.py` 2, `test_findings.py` 2 | 9 |
 | **Total** | | **603** |
 
-**The xfailed test.** The only `xfail` marker is `tests/integration/test_it_rules.py:130`, `test_status_change_publishes_worker_status_changed_event`, marked strict for FINDING-102. The integration stack runs the ladder consumer on the API's own `PgLadder` (`tests/integration/conftest.py` uses `svc.ladder.handle_event`), which `corpus/api/app.py` builds without a publisher. Decision #21 wired the publisher into the separate ladder process (`corpus/cli.py`) only, so the production ladder publishes `WorkerStatusChanged`, but this test still cannot see it. Either the test should run a ladder with a publisher, or the marker and the "fixed" claim need reconciling.
+**No xfailed tests.** The former strict `xfail` (FINDING-102, `test_status_change_publishes_worker_status_changed_event`) now passes: the API's ladder has a publisher (UI stage step 7), so `WorkerStatusChanged` reaches the events topic from admin actions too, and the marker was removed.
 
 **Tests outside the 603:**
 
@@ -1452,7 +1554,7 @@ Status key: **Fixed, verified live** = re-checked in a stress run. **Fixed, test
 | 002 | The lease-cap self-healing dropped live leases after a bucket move (stale non-ownership-checked read) | low | Fixed, tests | File "Fixed" section; decisions #30/#31; regression passes in D. `handoff/property-race-tests.md` still says "open" (stale). |
 | 100 | Non-canonical refs and sha256 strings accepted; a negative bucket leaked as a retryable 503 | low-medium | Fixed, tests | Decision #22; strict regexes in `corpus/common/ids.py` (the file has no "Fixed" section) |
 | 101 | Contract defect: the claim query locked up to 8 candidates, so concurrent claimers saw 204 | low | Fixed, tests | Decision #20; `LIMIT 1` in `_CLAIM_SQL`; `behavior.md` §3 updated (no "Fixed" section in the file) |
-| 102 | `WorkerStatusChanged` was never published | medium | **Partly fixed** | Decision #21 wired the publisher into the ladder process (`corpus/cli.py`). The API's ladder (`corpus/api/app.py`) still has none, and the integration test `test_it_rules.py:130` is still strict-xfail. |
+| 102 | `WorkerStatusChanged` was never published | medium | **Fixed** | Decision #21 wired the publisher into the ladder process and the UI stage step 7 into the API's ladder; the integration test no longer carries an xfail. |
 | 200 | Probation ended ("flagged") before probation-time labels were confirmed, so a worker with 2+ bad labels could dodge cut-off | high | Fixed, tests | Decision #30; `_probation_outcome` gate in `corpus/identity/sagas.py` |
 | 201 | Worker status was read once, before a 7 s retry window, so labels landed long after cut-off | medium | Fixed, tests | Decision #25; `corpus/common/status_guard.py`; fixed in d9d7483 |
 | 202 | Identity unreachable on a cache miss gave 500 instead of 503 | low-medium | Fixed, tests | Decision #27; fixed in d9d7483 |
@@ -1567,7 +1669,7 @@ Nothing has run on AWS. A small staging environment from the same Terraform (SPE
 | Wire the OpenSearch read model into dispute listing, or update the contract | `corpus/core/review/service.py`, `openapi.yaml` |
 | Drop the legacy shared `apistats:{shard}` hash once nothing reads it | `corpus/core/routing/router.py` |
 | Presign TTL ≥ lease TTL, or a re-sign endpoint | `corpus/api/app.py` |
-| SPEC features with no code yet: read replicas, HLS renditions (MediaConvert), Parquet/JSONL exports, OpenTelemetry, audit Object Lock, cross-region options | various |
+| SPEC features with no code yet: read replicas, HLS renditions (MediaConvert), Parquet exports (JSONL export is built, section 5.6b), OpenTelemetry, audit Object Lock, cross-region options | various |
 
 ### 17.4 Backend endpoints the frontends need
 
@@ -1655,7 +1757,7 @@ The code is authoritative in every case below.
 | 7 | `handoff/router-tasks.md` | Claim uses `LIMIT 8` | `LIMIT 1` (decision #20) |
 | 8 | `handoff/api.md` | `/readyz` needs identity + a shard | Identity is not a readiness dependency (FINDING-304); `openapi.yaml` was updated |
 | 9 | `reports/stress-test.md` "Not done" | "identity pool creation is serialised behind one lock" | The lock is on **shard** pool creation (`Pools.shard`); the identity pool is created once at start |
-| 10 | `reports/stress-test.md` | Findings 001 to 253 are "fixed and covered by tests" | FINDING-102 is only partly fixed: the API's ladder has no publisher and its integration test is still strict-xfail |
+| 10 | `reports/stress-test.md` | Findings 001 to 253 are "fixed and covered by tests" | FINDING-102 is now fixed too: the API's ladder publishes and the integration test no longer carries an xfail |
 | 11 | `handoff/property-race-tests.md` | FINDING-002 open | Fixed (finding file; D regression passes) |
 | 12 | `stress/results/summary/headline.json` | C "not measured"; SSD 2.503 / 3.276 TB | C was measured later (confounded); final SSD 3.679 TB (`reports/stress-test.md`). The summary predates C. |
 | 13 | `stress/results/summary/README.md` | `DISKGUARD_PAUSED` is still present | It is deleted in the current working tree (uncommitted), per `git status` |
@@ -1668,7 +1770,7 @@ The code is authoritative in every case below.
 | 20 | `openapi.yaml` vs engine | Idempotency-Key 1 to 128 characters | API enforces 128; the engine accepts up to 255 |
 | 21 | `deploy/k3d/manifests/relay.yaml` | KEDA scales the relay on Kafka lag | The trigger watches the `identity-ladder` group, which the relay does not belong to |
 | 22 | `deploy/terraform/variables.tf` | `shard_count` default 4 | SPEC: production starts with 1 shard |
-| 23 | SPEC architecture | Read replicas, HLS renditions, Parquet exports, OpenTelemetry, audit Object Lock | Not implemented (grep of `corpus/`) |
+| 23 | SPEC architecture | Read replicas, HLS renditions, Parquet exports, OpenTelemetry, audit Object Lock | Not implemented (grep of `corpus/`); a JSONL export job exists since UI stage step 9 |
 | 24 | `handoff/fix-303.md` | `choose_hot` should get bucket counts and DB bytes | `_maybe_split` passes bucket counts only |
 | 25 | `handoff/web-labeler.md` | Default API target is the fake API on 16810 | Unset `CORPUS_API_URL` means demo mode (`next.config.ts`) |
 | 26 | `web/labeler/DEPLOY_VERCEL.md` | Dev sign-in screen "unchanged" | A `test`/`test` demo sign-in was added in front of it (commit `ce62ef9`) |

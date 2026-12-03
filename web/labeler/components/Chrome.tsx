@@ -2,8 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { LEASE_LOST_CODES } from "@/lib/api";
+import { saverOn, setSaver } from "@/lib/dataSaver";
 import logo from "@/public/site/brand/corpus.svg";
 import { useApp } from "./AppProvider";
+import { Sheet } from "./Sheet";
 import s from "./Chrome.module.css";
 
 export function SyncBadge() {
@@ -33,10 +36,14 @@ export function SyncBadge() {
   );
 }
 
-/** Shown only in demo mode (no CORPUS_API_URL at build time): data comes from an in-memory fake. */
+/**
+ * Shown only in demo mode (no CORPUS_API_URL at build time): data comes from an in-memory fake.
+ * Local mode (`make local`) also turns NEXT_PUBLIC_DEMO_MODE on for the sign-in screen, but its data
+ * is the real backend, so no banner there.
+ */
 export function DemoBanner() {
   const { t } = useApp();
-  if (!process.env.NEXT_PUBLIC_DEMO_MODE) return null;
+  if (!process.env.NEXT_PUBLIC_DEMO_MODE || process.env.NEXT_PUBLIC_LOCAL_MODE) return null;
   return (
     <div className={s.demo} data-testid="demo-banner">
       <span className={s.demoTag}>{t("demoTag")}</span>
@@ -45,23 +52,96 @@ export function DemoBanner() {
   );
 }
 
-export function TopBar() {
-  const { lang, setLang, t, workerId } = useApp();
+/** The small settings sheet: the data saver switch (kept on this phone). */
+function SettingsSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { t } = useApp();
+  const [on, setOn] = useState(true);
+  useEffect(() => { if (open) setOn(saverOn()); }, [open]);
   return (
-    <header className={s.bar}>
-      <Link href={workerId ? "/home" : "/signin"} className={s.brand} aria-label="Corpus — home">
-        {/* Static import: served from /_next/static, so the service worker keeps it for offline use. */}
-        {/* eslint-disable-next-line @next/next/no-img-element -- tiny SVG, no optimizer needed */}
-        <img src={logo.src} width={117} height={26} alt="" className={s.logo} />
-      </Link>
-      <div className={s.right}>
-        <SyncBadge />
-        <button type="button" className={s.lang} onClick={() => setLang(lang === "en" ? "es" : "en")}
-          aria-label={t("languageLabel")} data-testid="lang-toggle">
-          {lang === "en" ? "ES" : "EN"}
+    <Sheet open={open} onClose={onClose} title={t("settings")} testId="settings-sheet">
+      <div className={s.switchRow}>
+        <div className={s.switchText}>
+          <strong id="saver-label">{t("dataSaver")}</strong>
+          <span className="muted small">{t("dataSaverBody")}</span>
+        </div>
+        <button type="button" role="switch" aria-checked={on} aria-labelledby="saver-label" className={s.switch} data-testid="saver-switch"
+          onClick={() => { const v = !on; setOn(v); setSaver(v); }}>
+          <span className={s.knob} aria-hidden="true">
+            {on ? <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 8.5l3.2 3.2L13 5" /></svg>
+              : <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><path d="M4 8h8" /></svg>}
+          </span>
+          {on ? t("switchOn") : t("switchOff")}
         </button>
       </div>
+    </Sheet>
+  );
+}
+
+export function TopBar() {
+  const { lang, setLang, t, workerId, me } = useApp();
+  const [settings, setSettings] = useState(false);
+  const total = me?.labels_today ?? 0;
+  const line = t("summaryToday", { total, approved: me?.approved_today ?? 0, corrected: me?.corrected_today ?? 0 });
+  return (
+    <header className={s.barWrap}>
+      <div className={s.bar}>
+        <Link href={workerId ? "/home" : "/signin"} className={s.brand} aria-label={t("homeLink")}>
+          {/* Static import: served from /_next/static, so the service worker keeps it for offline use. */}
+          {/* eslint-disable-next-line @next/next/no-img-element -- tiny SVG, no optimizer needed */}
+          <img src={logo.src} width={117} height={26} alt="" className={s.logo} />
+        </Link>
+        <div className={s.right}>
+          <SyncBadge />
+          {workerId && (
+            <>
+              <Link href="/work" className={s.iconLink} aria-label={t("myWork")} title={t("myWork")} data-testid="nav-work">
+                <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="3" width="14" height="18" rx="2.5" /><path d="M9 8h6M9 12h6M9 16h3" /></svg>
+              </Link>
+              <button type="button" className={s.iconLink} onClick={() => setSettings(true)} aria-label={t("settings")} title={t("settings")} data-testid="nav-settings">
+                <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2.2" /><circle cx="8" cy="17" r="2.2" /></svg>
+              </button>
+            </>
+          )}
+          <button type="button" className={s.lang} onClick={() => setLang(lang === "en" ? "es" : "en")}
+            aria-label={t("languageLabel")} data-testid="lang-toggle">
+            {lang === "en" ? "ES" : "EN"}
+          </button>
+        </div>
+      </div>
+      {workerId && total > 0 && (
+        <Link href="/work" className={s.summary} data-testid="daily-summary" aria-label={`${t("today")}: ${line}`}>
+          {line}
+        </Link>
+      )}
+      <SettingsSheet open={settings} onClose={() => setSettings(false)} />
     </header>
+  );
+}
+
+/**
+ * An answer that was saved on the phone and later refused by the server: a banner that stays until
+ * dismissed (someone who put the phone down must still see it), never a passing toast.
+ */
+export function RefusedBanner() {
+  const { refused, dismissRefused, t } = useApp();
+  if (!refused.length) return null;
+  return (
+    <div className={s.refused} role="alert" data-testid="sync-refused">
+      {refused.map((r) => (
+        <div key={r.id} className={s.refusedItem}>
+          <span className={s.refusedIcon} aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </span>
+          <div className={s.refusedText}>
+            <strong>{t("resultRejected")}: {t("syncFailed")}. {r.code === "INVALID_PAYLOAD" ? t("whyInvalid") : LEASE_LOST_CODES.has(r.code) ? t("whyLate") : t("whyRefused")}</strong>
+            <span className="small mono">{r.code}: {r.message}</span>
+          </div>
+          <button type="button" onClick={() => dismissRefused(r.id)} aria-label={t("dismiss")} className={s.x}>
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" /></svg>
+          </button>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -70,7 +150,7 @@ export function Toasts() {
   return (
     <div className={s.toasts} aria-live="polite" role="status">
       {toasts.map((x) => (
-        <div key={x.id} className={`${s.toast} ${s[x.kind]}`}>
+        <div key={x.id} className={`${s.toast} ${s[x.kind]}`} data-testid="toast" data-kind={x.kind}>
           <span>{x.text}</span>
           <button type="button" onClick={() => dismiss(x.id)} aria-label={t("dismiss")} className={s.x}>
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" /></svg>

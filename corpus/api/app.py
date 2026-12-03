@@ -10,11 +10,13 @@ from __future__ import annotations
 import asyncio
 import itertools
 import logging
+import math
 import os
 import signal
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 from uuid import UUID
 
@@ -28,14 +30,30 @@ from corpus.common.db import is_connection_death
 from corpus.common.errors import (HTTP_STATUS, CorpusError, ErrorCode, NotFound, Unavailable,
                                   WrongShard)
 from corpus.common.ids import parse_task_ref
-from corpus.contracts.interfaces import (AdminService, ClaimRequest, CreateWorker, DisputeKind,
-                                         DisputeView, Lease, Ladder, ReviewRequest, ReviewResult,
-                                         ReviewService, ResolveRequest, ResolveResult, SubmitRequest,
-                                         SubmitResult, TaskEngine, WorkerStatusView)
+from corpus.contracts.interfaces import (AdminService, FeedbackDetail, FeedbackPage,
+                                         FeedbackSeenRequest, FeedbackSeenResult, HistoryPage,
+                                         ReviewerCalls, TimezoneRequest, TimezoneResult,
+                                         WorkerActionResult, WorkerDetail, WorkerMe, WorkerPage,
+                                         WorkerService, WorkerStatus, WorkerStatusAction,
+                                         AssetView, BulkRequest, BulkResult, CardType, ClaimRequest,
+                                         ExportJob, ExportList, ExportRequest, ExportService,
+                                         ProgressReport, ProgressService,
+                                         ClassExampleTicket, DecisionHoldResult, DecisionList,
+                                         DecisionResolveRequest, DecisionResolveResult, DecisionService,
+                                         DisputeDetail, DisputePage, ResolveStats,
+                                         ClassExampleUploadRequest, CreateWorker, DisputeKind,
+                                         DisputeView, GoldUploadRequest, Lease, Ladder,
+                                         PreviewFixRequest, PreviewFixResult, ProjectConfig,
+                                         ProjectCreate, ProjectPatch, ProjectService,
+                                         ReviewRequest, ReviewResult, ReviewService,
+                                         ResolveRequest, ResolveResult, SubmitRequest,
+                                         SubmitResult, TaskEngine, UploadTicket,
+                                         WorkerStatusView)
 from corpus.core.routing.router import map_db_error
 
 log = logging.getLogger("corpus.api")
 
+SKIP_REASONS = ("cant_see", "not_sure", "image_broken", "other")
 PRESIGN_EXPIRY_S = 300
 BAD_REQUEST = "BAD_REQUEST"   # 400 header errors: not in ErrorCode (openapi has no 400 code)
 INTERNAL = "INTERNAL"
@@ -56,6 +74,11 @@ class Services:
     ready: Callable[[], Awaitable[bool]] | None = None
     routing_info: Callable[[], Awaitable[dict]] | None = None
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
+    projects: ProjectService | None = None  # admin project setup (decisions.md #51); last: keyword use
+    decisions: DecisionService | None = None  # Rapid Resolve cards (decisions.md #57)
+    workers: WorkerService | None = None      # admin workers + labeler feedback (decisions.md #68-#80)
+    progress: ProgressService | None = None   # admin progress page (decisions.md #81-#82)
+    exports: ExportService | None = None      # export jobs (decisions.md #83)
 
     async def close(self) -> None:
         for c in reversed(self.closers):
@@ -90,7 +113,7 @@ async def build_engine_stack(cfg: Settings):
 
 
 async def build_services(cfg: Settings) -> Services:
-    from corpus.core.review import PgAdminService, PgReviewService   # review-consensus
+    from corpus.core.review import PgAdminService, PgDecisionService, PgReviewService   # review-consensus
     from corpus.identity import PgLadder                              # ladder-identity
 
     pools, redis, router, cache, engine, close = await build_engine_stack(cfg)
@@ -100,9 +123,23 @@ async def build_services(cfg: Settings) -> Services:
         from opensearchpy import AsyncOpenSearch
         os_client = AsyncOpenSearch(hosts=[cfg.opensearch_url])
     admin = PgAdminService(pools, router, os_client, cfg)
-    ladder = PgLadder(pools, router, redis, cfg)
-    svc = Services(engine=engine, reviews=reviews, admin=admin, ladder=ladder, router=router,
-                   pools=pools, redis=redis, closers=[close])
+    from corpus.core.projects import PgProjectService
+    # An admin status action runs in the API process, so it needs its own event publisher (the
+    # ladder worker's is not reachable from here): lazy, so a broker that is down at start-up only
+    # costs the WorkerStatusChanged event (logged by the ladder; the status itself is the truth).
+    from corpus.events import KafkaPublisher
+    publisher = KafkaPublisher(cfg)
+    ladder = PgLadder(pools, router, redis, cfg, publisher=publisher.publish)
+    from corpus.identity.workers import PgWorkerService
+    decisions = PgDecisionService(pools, router, redis, cfg)
+    from corpus.core.export import PgExportService
+    from corpus.core.progress import PgProgressService
+    exports = PgExportService(pools, router, cfg, publisher=publisher.publish)
+    svc = Services(engine=engine, reviews=reviews, admin=admin, ladder=ladder,
+                   projects=PgProjectService(pools, cfg), router=router, decisions=decisions,
+                   workers=PgWorkerService(pools, router, ladder, decisions, cfg),
+                   progress=PgProgressService(pools, router, cfg), exports=exports,
+                   pools=pools, redis=redis, closers=[close, publisher.close, exports.close])
     svc.ready = lambda: pools_ready(pools)
     svc.routing_info = lambda: identity_routing_info(pools.identity)
     if os_client is not None:
@@ -183,39 +220,53 @@ async def identity_routing_info(identity) -> dict:
 
 # --------------------------------------------------------------------------- presigning
 
-_S3 = None
-
-
-def _s3(cfg: Settings):
-    global _S3
-    if _S3 is None:
-        import boto3
-        from botocore.config import Config
-        _S3 = boto3.client(
-            "s3", endpoint_url=cfg.aws_endpoint, region_name=os.environ.get("AWS_DEFAULT_REGION", "us-east-1"),
-            aws_access_key_id=os.environ.get("AWS_ACCESS_KEY_ID", "test"),
-            aws_secret_access_key=os.environ.get("AWS_SECRET_ACCESS_KEY", "test"),
-            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}))
-    return _S3
-
-
-def presign(key: str, cfg: Settings | None = None) -> str:
-    """5-minute presigned GET for `key` in bucket `{resource_prefix}-media` (LocalStack)."""
+def presign(key: str, cfg: Settings | None = None, expires_s: int = PRESIGN_EXPIRY_S) -> str:
+    """Presigned GET for `key` in bucket `{resource_prefix}-media` (LocalStack); default 5 min."""
+    from corpus.common import s3
     cfg = cfg or default_settings()
-    return _s3(cfg).generate_presigned_url(
-        "get_object", Params={"Bucket": f"{cfg.resource_prefix}-media", "Key": key},
-        ExpiresIn=PRESIGN_EXPIRY_S)
+    return s3.presign_get(cfg, s3.media_bucket(cfg), key, expires_s)
+
+
+PRESIGN_LEASE_MARGIN_S = 60
+PRESIGN_MAX_S = 7 * 24 * 3600          # SigV4 maximum
+
+
+def lease_presign_ttl(lease: Lease, now: datetime | None = None) -> int:
+    """Media links must outlive the lease (decisions.md #50): seconds until the lease expires plus
+    a margin, never below the 5-minute default, capped at the SigV4 maximum."""
+    now = now or datetime.now(timezone.utc)
+    left = math.ceil((lease.expires_at - now).total_seconds())
+    return max(PRESIGN_EXPIRY_S, min(PRESIGN_MAX_S, left + PRESIGN_LEASE_MARGIN_S))
+
+
+def _is_key(v: str | None) -> bool:
+    return bool(v) and not v.startswith(("http://", "https://"))
+
+
+def presign_media(asset: AssetView, project, fn: Callable[[str], str]):
+    """(asset, project brief) with every S3 key replaced by a signed URL (`fn`)."""
+    updates = {f: fn(v) for f in ("thumb_url", "media_url", "work_url")
+               if _is_key(v := getattr(asset, f))}
+    if updates:
+        asset = asset.model_copy(update=updates)
+    ex = project.class_examples
+    if any(_is_key(k) for e in ex.values() for k in (*e.positive, *e.negative)):
+        signed = {c: e.model_copy(update={
+            "positive": [fn(k) if _is_key(k) else k for k in e.positive],
+            "negative": [fn(k) if _is_key(k) else k for k in e.negative]}) for c, e in ex.items()}
+        project = project.model_copy(update={"class_examples": signed})
+    return asset, project
 
 
 def presign_lease(lease: Lease, cfg: Settings, fn: Callable[[str], str] | None = None) -> Lease:
-    """The engine puts S3 keys (e.g. 'thumbs/<sha>.jpg') in AssetView.thumb_url / media_url;
-    anything that is not already an http(s) URL is treated as a key and replaced by a signed URL."""
-    fn = fn or (lambda k: presign(k, cfg))
-    updates = {f: fn(v) for f in ("thumb_url", "media_url")
-               if (v := getattr(lease.asset, f)) and not v.startswith(("http://", "https://"))}
-    if not updates:
-        return lease
-    return lease.model_copy(update={"asset": lease.asset.model_copy(update=updates)})
+    """The engine puts S3 keys (e.g. 'thumbs/<sha>.jpg') in AssetView.thumb_url / media_url and in
+    the project brief's class_examples; anything that is not already an http(s) URL is treated as a
+    key and replaced by a signed URL valid at least as long as the lease (lease_presign_ttl)."""
+    if fn is None:
+        ttl = lease_presign_ttl(lease)
+        fn = lambda k: presign(k, cfg, ttl)   # noqa: E731
+    asset, project = presign_media(lease.asset, lease.project, fn)
+    return lease.model_copy(update={"asset": asset, "project": project})
 
 
 # --------------------------------------------------------------------------- errors / headers
@@ -439,6 +490,13 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         replay_hdr(response, replayed)
         return result
 
+    @app.post("/v1/reviews/{task_ref}/preview-fix", response_model=PreviewFixResult)
+    async def preview_fix(req: PreviewFixRequest, request: Request,
+                          wid: UUID = Depends(worker_id_dep),
+                          task_ref: str = Depends(task_ref_dep)):
+        request.state.shard = await shard_label(request, task_ref)
+        return await svc(request).reviews.preview_fix(wid, task_ref, req)
+
     @app.post("/v1/tasks/{task_ref}/release")
     async def release(body: dict[str, Any], request: Request, response: Response,
                       wid: UUID = Depends(worker_id_dep), key: str = Depends(idem_dep),
@@ -446,21 +504,133 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         token = body.get("lease_token")
         if not isinstance(token, int) or isinstance(token, bool):
             raise CorpusError("lease_token (integer) required", ErrorCode.INVALID_PAYLOAD)
+        skip = body.get("skip", False)
+        reason = body.get("reason")
+        if not isinstance(skip, bool):
+            raise CorpusError("skip must be true or false", ErrorCode.INVALID_PAYLOAD)
+        if reason is not None and reason not in SKIP_REASONS:
+            raise CorpusError(f"reason must be one of {', '.join(SKIP_REASONS)}", ErrorCode.INVALID_PAYLOAD)
         request.state.shard = await shard_label(request, task_ref)
-        replayed = await svc(request).engine.release(wid, task_ref, key, token)
+        if skip:
+            replayed = await svc(request).engine.release(wid, task_ref, key, token, skip=True,
+                                                         reason=reason or "other")
+        else:
+            replayed = await svc(request).engine.release(wid, task_ref, key, token)
         replay_hdr(response, bool(replayed))   # FINDING-203
-        return {"task_ref": task_ref, "released": True}
+        out: dict[str, Any] = {"task_ref": task_ref, "released": True}
+        if skip:
+            out["skipped"] = True
+        return out
 
-    @app.get("/v1/workers/me", response_model=WorkerStatusView)
-    async def me(request: Request, wid: UUID = Depends(worker_id_dep)):
-        return await svc(request).ladder.get_worker(wid)
+    # ---- labeler: me, feedback (decisions.md #75-#78) ----
+    def workers(request: Request) -> WorkerService:
+        w = svc(request).workers
+        if w is None:
+            raise Unavailable("worker service not configured")
+        return w
+
+    @app.get("/v1/workers/me", response_model=WorkerMe)
+    async def me(request: Request, wid: UUID = Depends(worker_id_dep), project_id: UUID | None = None):
+        s = svc(request)
+        if s.workers is None:
+            return WorkerMe(**(await s.ladder.get_worker(wid)).model_dump())
+        return await s.workers.me(wid, project_id)
+
+    @app.post("/v1/workers/me/timezone", response_model=TimezoneResult)
+    async def set_timezone(req: TimezoneRequest, request: Request, wid: UUID = Depends(worker_id_dep)):
+        return await workers(request).set_timezone(wid, req.tz)
+
+    @app.get("/v1/workers/me/feedback", response_model=FeedbackPage)
+    async def my_feedback(request: Request, wid: UUID = Depends(worker_id_dep),
+                          limit: int = Query(20, ge=1, le=100), cursor: str | None = None):
+        return await workers(request).feedback(wid, limit, cursor)
+
+    @app.post("/v1/workers/me/feedback/seen", response_model=FeedbackSeenResult)
+    async def feedback_seen(request: Request, wid: UUID = Depends(worker_id_dep)):
+        raw = await request.body()
+        req = FeedbackSeenRequest.model_validate_json(raw) if raw.strip() else FeedbackSeenRequest()
+        return await workers(request).mark_feedback_seen(wid, req.up_to)
+
+    @app.get("/v1/workers/me/feedback/{task_ref}", response_model=FeedbackDetail)
+    async def my_feedback_detail(request: Request, wid: UUID = Depends(worker_id_dep),
+                                 task_ref: str = Depends(task_ref_dep)):
+        request.state.shard = await shard_label(request, task_ref)
+        d = await workers(request).feedback_detail(wid, task_ref)
+        asset, project = presign_media(d.asset, d.project, lambda k: presign(k, cfg, 900))
+        return d.model_copy(update={"asset": asset, "project": project})
+
+    @app.get("/v1/workers/me/reviewer-calls", response_model=ReviewerCalls)
+    async def my_reviewer_calls(request: Request, wid: UUID = Depends(worker_id_dep),
+                                limit: int = Query(20, ge=1, le=100), cursor: str | None = None):
+        return await workers(request).reviewer_calls(wid, limit, cursor)
 
     # ---- admin routes ----
-    @app.get("/v1/admin/disputes", response_model=list[DisputeView],
-             dependencies=[Depends(admin_dep)])
+    def decisions(request: Request) -> DecisionService:
+        d = svc(request).decisions
+        if d is None:
+            raise Unavailable("decision service not configured")
+        return d
+
+    @app.get("/v1/admin/disputes", dependencies=[Depends(admin_dep)],
+             response_model=list[DisputeView] | DisputePage)
     async def disputes(request: Request, limit: int = Query(50, ge=1, le=1000),
-                       kind: DisputeKind | None = None):
+                       kind: DisputeKind | None = None, state: str = Query("open"),
+                       cursor: str | None = None):
+        if state not in ("open", "resolved"):
+            raise CorpusError("state must be open or resolved", ErrorCode.INVALID_PAYLOAD)
+        if state == "resolved":
+            return await decisions(request).list_resolved_disputes(limit, cursor, kind)
+        if cursor is not None:
+            raise CorpusError("cursor is only for state=resolved", ErrorCode.INVALID_PAYLOAD)
         return await svc(request).admin.list_open_disputes(limit, kind)
+
+    @app.get("/v1/admin/disputes/{dispute_ref}", response_model=DisputeDetail,
+             dependencies=[Depends(admin_dep)])
+    async def dispute_detail(dispute_ref: str, request: Request):
+        return await decisions(request).get_dispute(dispute_ref)
+
+    # ---- admin: decision cards / Rapid Resolve (decisions.md #57) ----
+    def card_ref_dep(card_ref: str) -> str:
+        from corpus.common.ids import parse_card_ref
+        try:
+            parse_card_ref(card_ref)
+        except ValueError:
+            raise NotFound(f"card {card_ref}") from None
+        return card_ref
+
+    @app.get("/v1/admin/decisions", response_model=DecisionList)
+    async def decision_cards(request: Request, wid: UUID = Depends(admin_worker_dep),
+                             order: str = Query("oldest"), project_id: UUID | None = None,
+                             labeler_id: UUID | None = None, kind: CardType | None = None,
+                             class_pair: str | None = None, limit: int = Query(20, ge=1, le=50),
+                             exclude: str | None = None):
+        ex = [x for x in exclude.split(",") if x] if exclude else None
+        return await decisions(request).list_cards(
+            wid, order=order, project_id=project_id, labeler_id=labeler_id, kind=kind,
+            class_pair=class_pair, limit=limit, exclude=ex)
+
+    @app.post("/v1/admin/decisions/bulk", response_model=BulkResult)
+    async def decision_bulk(req: BulkRequest, request: Request, wid: UUID = Depends(admin_worker_dep)):
+        # a dry run writes nothing, so it needs no Idempotency-Key (decisions.md #84)
+        key = None if req.dry_run else idem_dep(request)
+        return await decisions(request).bulk(wid, key, req)
+
+    @app.post("/v1/admin/decisions/{card_ref}/hold", response_model=DecisionHoldResult)
+    async def decision_hold(request: Request, wid: UUID = Depends(admin_worker_dep),
+                            card_ref: str = Depends(card_ref_dep)):
+        return await decisions(request).hold(wid, card_ref)
+
+    @app.post("/v1/admin/decisions/{card_ref}/resolve", response_model=DecisionResolveResult)
+    async def decision_resolve(req: DecisionResolveRequest, request: Request, response: Response,
+                               wid: UUID = Depends(admin_worker_dep), key: str = Depends(idem_dep),
+                               card_ref: str = Depends(card_ref_dep)):
+        result, replayed = await decisions(request).resolve(wid, card_ref, key, req)
+        replay_hdr(response, replayed)
+        return result
+
+    @app.get("/v1/admin/stats/resolve", response_model=ResolveStats, dependencies=[Depends(admin_dep)])
+    async def resolve_stats(request: Request):
+        return await decisions(request).stats()
 
     @app.post("/v1/admin/disputes/{dispute_ref}/resolve", response_model=ResolveResult)
     async def resolve(dispute_ref: str, req: ResolveRequest, request: Request, response: Response,
@@ -469,9 +639,130 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         replay_hdr(response, replayed)
         return result
 
+    # ---- admin: projects (decisions.md #51) ----
+    def projects(request: Request) -> ProjectService:
+        p = svc(request).projects
+        if p is None:
+            raise Unavailable("project service not configured")
+        return p
+
+    def project_id_dep(project_id: str) -> UUID:
+        try:
+            return UUID(project_id)
+        except ValueError:
+            raise NotFound(f"project {project_id}") from None
+
+    @app.post("/v1/admin/projects", response_model=ProjectConfig)
+    async def create_project(req: ProjectCreate, request: Request, response: Response,
+                             wid: UUID = Depends(admin_worker_dep), key: str = Depends(idem_dep)):
+        cfg_, replayed = await projects(request).create(wid, key, req)
+        replay_hdr(response, replayed)
+        return cfg_
+
+    @app.get("/v1/admin/projects", response_model=list[ProjectConfig],
+             dependencies=[Depends(admin_dep)])
+    async def list_projects(request: Request, status: str | None = Query(None)):
+        if status is not None and status not in ("draft", "active", "archived"):
+            raise CorpusError("status must be draft, active or archived", ErrorCode.INVALID_PAYLOAD)
+        return await projects(request).list(status)
+
+    @app.get("/v1/admin/projects/{project_id}", response_model=ProjectConfig,
+             dependencies=[Depends(admin_dep)])
+    async def get_project_route(request: Request, pid: UUID = Depends(project_id_dep)):
+        return await projects(request).get(pid)
+
+    @app.patch("/v1/admin/projects/{project_id}", response_model=ProjectConfig)
+    async def patch_project(req: ProjectPatch, request: Request,
+                            wid: UUID = Depends(admin_worker_dep),
+                            pid: UUID = Depends(project_id_dep)):
+        return await projects(request).patch(wid, pid, req)
+
+    @app.post("/v1/admin/projects/{project_id}/gold-uploads", response_model=UploadTicket,
+              dependencies=[Depends(admin_dep)])
+    async def gold_upload(req: GoldUploadRequest, request: Request,
+                          pid: UUID = Depends(project_id_dep)):
+        return await projects(request).gold_upload(pid, req)
+
+    @app.post("/v1/admin/projects/{project_id}/class-examples", response_model=ClassExampleTicket,
+              dependencies=[Depends(admin_dep)])
+    async def class_example_upload(req: ClassExampleUploadRequest, request: Request,
+                                   pid: UUID = Depends(project_id_dep)):
+        return await projects(request).class_example_upload(pid, req)
+
+    # ---- admin: progress and export (decisions.md #81-#83) ----
+    @app.get("/v1/admin/progress", response_model=ProgressReport, dependencies=[Depends(admin_dep)])
+    async def progress_report(request: Request, project_id: UUID | None = None,
+                              days: int = Query(14, ge=1, le=90)):
+        p = svc(request).progress
+        if p is None:
+            raise Unavailable("progress service not configured")
+        return await p.progress(project_id=project_id, days=days)
+
+    def exports(request: Request) -> ExportService:
+        e = svc(request).exports
+        if e is None:
+            raise Unavailable("export service not configured")
+        return e
+
+    @app.post("/v1/admin/exports", response_model=ExportJob)
+    async def start_export(req: ExportRequest, request: Request, response: Response,
+                           wid: UUID = Depends(admin_worker_dep), key: str = Depends(idem_dep)):
+        job, replayed = await exports(request).create(wid, key, req)
+        replay_hdr(response, replayed)
+        return job
+
+    @app.get("/v1/admin/exports", response_model=ExportList, dependencies=[Depends(admin_dep)])
+    async def list_exports(request: Request, project_id: UUID | None = None,
+                           limit: int = Query(20, ge=1, le=50)):
+        return await exports(request).list(project_id, limit)
+
+    @app.get("/v1/admin/exports/{job_id}", response_model=ExportJob, dependencies=[Depends(admin_dep)])
+    async def get_export(request: Request, job_id: str):
+        try:
+            jid = UUID(job_id)
+        except ValueError:
+            raise NotFound(f"export job {job_id}") from None
+        return await exports(request).get(jid)
+
     @app.post("/v1/admin/workers", response_model=WorkerStatusView, dependencies=[Depends(admin_dep)])
     async def create_worker(req: CreateWorker, request: Request):
         return await svc(request).ladder.create_worker(req)
+
+    def worker_id_path(worker_id: str) -> UUID:
+        try:
+            return UUID(worker_id)
+        except ValueError:
+            raise NotFound(f"worker {worker_id}") from None
+
+    @app.get("/v1/admin/workers", response_model=WorkerPage, dependencies=[Depends(admin_dep)])
+    async def list_workers(request: Request, status: str | None = None, country: str | None = None,
+                           flagged: bool | None = None, q: str | None = Query(None, max_length=100),
+                           limit: int = Query(50, ge=1, le=200), cursor: str | None = None):
+        try:
+            st = WorkerStatus(status) if status else None
+        except ValueError:
+            raise CorpusError("unknown status", ErrorCode.INVALID_PAYLOAD) from None
+        return await workers(request).list_workers(status=st, country=country, q=q, flagged=flagged,
+                                                   limit=limit, cursor=cursor)
+
+    @app.get("/v1/admin/workers/{worker_id}", response_model=WorkerDetail,
+             dependencies=[Depends(admin_dep)])
+    async def worker_detail(request: Request, wid: UUID = Depends(worker_id_path)):
+        return await workers(request).get_worker_detail(wid)
+
+    @app.get("/v1/admin/workers/{worker_id}/history", response_model=HistoryPage,
+             dependencies=[Depends(admin_dep)])
+    async def worker_history(request: Request, wid: UUID = Depends(worker_id_path),
+                             limit: int = Query(50, ge=1, le=200), cursor: str | None = None):
+        return await workers(request).history(wid, limit, cursor)
+
+    @app.post("/v1/admin/workers/{worker_id}/status", response_model=WorkerActionResult)
+    async def worker_status_action(req: WorkerStatusAction, request: Request, response: Response,
+                                   admin: UUID = Depends(admin_worker_dep),
+                                   key: str = Depends(idem_dep), wid: UUID = Depends(worker_id_path)):
+        result, replayed = await workers(request).set_status(admin, wid, key, req)
+        replay_hdr(response, replayed)
+        return result
 
     @app.get("/v1/admin/routing", dependencies=[Depends(admin_dep)])
     async def routing(request: Request):

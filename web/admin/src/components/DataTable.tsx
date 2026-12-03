@@ -34,7 +34,7 @@ export function DataTable<T>({ caption, columns, rows, rowKey, rowClass, initial
     setSort((s) => (s?.col === id ? { col: id, dir: s.dir === "asc" ? "desc" : "asc" } : { col: id, dir: "asc" }));
 
   return (
-    <div className="table-wrap" role="region" aria-label={caption} tabIndex={0}>
+    <div className="table-wrap cards-sm" role="region" aria-label={caption} tabIndex={0}>
       <table className="data">
         <caption className="sr-only">{caption}</caption>
         <thead>
@@ -62,18 +62,21 @@ export function DataTable<T>({ caption, columns, rows, rowKey, rowClass, initial
         <tbody>
           {sorted.length === 0 ? (
             <tr>
-              <td colSpan={columns.length} className="empty">
+              <td colSpan={columns.length} className="empty" data-label="">
                 {empty}
               </td>
             </tr>
           ) : (
             sorted.map((r) => (
               <tr key={rowKey(r)} className={rowClass?.(r)}>
-                {columns.map((c) => (
-                  <td key={c.id} className={c.numeric ? "num" : undefined}>
-                    {c.render ? c.render(r) : String(c.value(r) ?? "—")}
-                  </td>
-                ))}
+                {columns.map((c) => {
+                  const content = c.render ? c.render(r) : String(c.value(r) ?? "—");
+                  return (
+                    <td key={c.id} data-label={c.header} className={[c.numeric ? "num" : "", content === "—" ? "nil" : ""].filter(Boolean).join(" ") || undefined}>
+                      {content}
+                    </td>
+                  );
+                })}
               </tr>
             ))
           )}

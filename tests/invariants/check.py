@@ -1,4 +1,4 @@
-"""Invariant checker — docs/contracts/invariants.md I1–I12.
+"""Invariant checker — docs/contracts/invariants.md I1–I13 (I13 = an export file, `check_export`).
 
     python -m tests.invariants.check --identity <dsn> [--run <run_dir>] [--json out.json]
            [--prev-counts counts.json] [--no-probe] [--strict-extra]
@@ -45,10 +45,11 @@ PROMOTION_MIN_CHECKS = 200
 PROMOTION_MAX_FAIL_RATE = 0.01
 CUTOFF_MIN_ADDITIONAL_BAD = 1
 
-BUCKETED = ["assets", "tasks", "leases", "label_versions", "reviews", "consensus_pairs",
-            "disputes", "work_ledger", "export_exclusions", "idempotency_keys", "outbox"]
-APPEND_ONLY = ["leases", "label_versions", "reviews", "consensus_pairs", "work_ledger",
-               "export_exclusions", "idempotency_keys"]
+BUCKETED = ["assets", "tasks", "leases", "label_versions", "reviews", "label_corrections",
+            "task_skips", "consensus_pairs", "disputes", "work_ledger", "export_exclusions", "idempotency_keys",
+            "outbox"]
+APPEND_ONLY = ["leases", "label_versions", "reviews", "label_corrections", "task_skips", "consensus_pairs",
+               "work_ledger", "export_exclusions", "idempotency_keys"]
 SPOT_CHECK_STATUSES = {"standard", "flagged", "reviewer"}
 NON_TERMINAL = ("queued", "leased", "submitted")
 _ACTIVE = ("EXISTS (SELECT 1 FROM owned_buckets ob WHERE ob.bucket = {0}.bucket "
@@ -373,6 +374,44 @@ async def _check_identity(idc: asyncpg.Connection, rep: Report, world: World) ->
                       saga_id=r["saga_id"], worker_id=r["worker_id"])
 
 
+_ADMIN_MOVES = {
+    "probation": ({"standard", "flagged", "reviewer"}, {"probation"}),
+    "cut_off": ({"trial", "trial_failed", "standard", "flagged", "reviewer", "probation"}, {"cut_off"}),
+    "reinstate": ({"trial_failed", "cut_off", "flagged"}, {"trial", "standard"}),
+    "promote": ({"standard", "flagged"}, {"reviewer"}),
+    "demote": ({"reviewer"}, {"standard"}),
+}
+_ADMIN_SAGA = {"probation": "probation_recheck", "cut_off": "cutoff_recheck"}
+
+
+def _admin_override_ok(row, frm, to, ver, change_detail, sagas) -> tuple[bool, str]:
+    """I8: an admin status change (decisions.md #68) must be justified by its own `admin_override`
+    fact: the admin id and a note, an action that allows frm -> to, a started recheck saga where the
+    action starts one, and a status_change row that says reason admin_override."""
+    if row is None:
+        return False, "admin_override fact missing"
+    d = row["detail"]
+    d = json.loads(d) if isinstance(d, str) else (d or {})
+    if not d.get("admin_id"):
+        return False, "admin_override carries no admin id"
+    if not str(d.get("note") or "").strip():
+        return False, "admin_override carries no note"
+    action = d.get("action")
+    if action not in _ADMIN_MOVES:
+        return False, f"unknown admin action {action!r}"
+    froms, tos = _ADMIN_MOVES[action]
+    if frm not in froms or to not in tos or (d.get("from"), d.get("to")) != (frm, to):
+        return False, f"action {action} does not allow {frm} -> {to} (override says {d.get('from')} -> {d.get('to')})"
+    if (action == "reinstate" and frm == "trial_failed") != bool(d.get("trial_reset")):
+        return False, "trial_reset must be set exactly for reinstate trial_failed -> trial"
+    if change_detail.get("reason") != "admin_override":
+        return False, "status_change of an admin action must say reason admin_override"
+    kind = _ADMIN_SAGA.get(action)
+    if kind and not any(s["kind"] == kind and s["started_status_version"] == ver for s in sagas):
+        return False, f"action {action} started no {kind} saga at status version {ver}"
+    return True, ""
+
+
 async def _check_ladder_replay(idc: asyncpg.Connection, rep: Report) -> None:
     """I8 part 1: every worker's status is the one implied by replaying their score_events through
     §7. Status changes are ordered by detail.status_version (not created_at = tx start). Each
@@ -386,12 +425,31 @@ async def _check_ladder_replay(idc: asyncpg.Connection, rep: Report) -> None:
         "FROM score_events s WHERE s.kind <> 'status_change' AND s.source_event_id IN "
         " (SELECT source_event_id FROM score_events WHERE kind='status_change') "
         "GROUP BY 1,2")}
+    # decisions.md #54: a gold_fail whose task an admin overturned (gold_overturned fact) counts as
+    # a pass: gf / gp below are the EFFECTIVE counts.
+    # decisions.md #70: an admin reinstate of a trial_failed worker starts a NEW trial: gold facts up to
+    # that override (by seq: facts are inserted under the worker row lock, so seq orders them) belong to
+    # the old trial and are not counted.
+    resets = {r["worker_id"]: r["rs"] for r in await idc.fetch(
+        "SELECT worker_id, max(seq) rs FROM score_events WHERE kind='admin_override' "
+        "AND detail->>'trial_reset' = 'true' GROUP BY 1")}
+    overrides = {(r["worker_id"], r["source_event_id"]): r for r in await idc.fetch(
+        "SELECT worker_id, source_event_id, detail, seq FROM score_events WHERE kind='admin_override'")}
     agg = {r["worker_id"]: r for r in await idc.fetch(
-        "SELECT worker_id, count(*) FILTER (WHERE kind='gold_pass') gp, "
-        " count(*) FILTER (WHERE kind='gold_fail') gf, count(*) FILTER (WHERE kind='check_pass') cp, "
-        " count(*) FILTER (WHERE kind='check_fail') cf, "
-        " count(*) FILTER (WHERE kind='recheck_fail') rf "
-        "FROM score_events GROUP BY worker_id")}
+        "SELECT s.worker_id, "
+        " count(*) FILTER (WHERE s.kind='gold_pass' AND COALESCE(s.seq,0) > COALESCE(r.rs,0)) "
+        "   + count(*) FILTER (WHERE s.kind='gold_fail' AND o.task_id IS NOT NULL "
+        "                      AND COALESCE(s.seq,0) > COALESCE(r.rs,0)) gp, "
+        " count(*) FILTER (WHERE s.kind='gold_fail' AND o.task_id IS NULL "
+        "                  AND COALESCE(s.seq,0) > COALESCE(r.rs,0)) gf, "
+        " count(*) FILTER (WHERE s.kind='check_pass') cp, "
+        " count(*) FILTER (WHERE s.kind='check_fail') cf, "
+        " count(*) FILTER (WHERE s.kind='recheck_fail') rf "
+        "FROM score_events s LEFT JOIN (SELECT DISTINCT worker_id, task_id FROM score_events "
+        " WHERE kind='gold_overturned') o ON o.worker_id = s.worker_id AND o.task_id = s.task_id "
+        "LEFT JOIN (SELECT worker_id, max(seq) rs FROM score_events WHERE kind='admin_override' "
+        " AND detail->>'trial_reset' = 'true' GROUP BY 1) r ON r.worker_id = s.worker_id "
+        "GROUP BY s.worker_id")}
     sagas = defaultdict(list)
     for r in await idc.fetch("SELECT * FROM sagas ORDER BY created_at"):
         sagas[r["worker_id"]].append(r)
@@ -404,7 +462,8 @@ async def _check_ladder_replay(idc: asyncpg.Connection, rep: Report) -> None:
         trial_sizes[r["p"]] = r["trial_size"]
     gold_proj = {r["worker_id"]: r["p"] for r in await idc.fetch(
         "SELECT DISTINCT ON (worker_id) worker_id, detail->>'project_id' p FROM score_events "
-        "WHERE kind IN ('gold_pass','gold_fail') ORDER BY worker_id, created_at DESC")}
+        "WHERE kind IN ('gold_pass','gold_fail','gold_overturned') "
+        "ORDER BY worker_id, created_at DESC")}
     import uuid as _uuid_mod
 
     # check_fail facts later than (last status change + 1 s): those should have moved the worker
@@ -444,12 +503,21 @@ async def _check_ladder_replay(idc: asyncpg.Connection, rep: Report) -> None:
             f = facts.get((wid, c["source_event_id"]))
             kinds = set(f["kinds"]) if f else set()
             ok, why = True, ""
-            if frm == "trial" and to == "standard":
+            if "admin_override" in kinds:
+                ok, why = _admin_override_ok(overrides.get((wid, c["source_event_id"])), frm, to, ver,
+                                             d, sagas.get(wid, []))
+            elif frm in ("trial", "trial_failed") and to == "standard":
                 ts = trial_sizes.get(gold_proj.get(wid) or "", 100)
-                ok = "gold_pass" in kinds and gp >= ts and gf == 0
+                # from trial: a pass (or a gold_fail an admin had already overturned); from
+                # trial_failed: only the overturn itself (decisions.md #54)
+                trig = ({"gold_pass", "gold_fail", "gold_overturned"} if frm == "trial"
+                        else {"gold_overturned"})
+                ok = bool(kinds & trig) and gp >= ts and gf == 0
                 why = f"needs {ts} gold passes and no gold fail (has {gp}/{gf})"
             elif frm == "trial" and to == "trial_failed":
                 ok, why = "gold_fail" in kinds, "needs a gold_fail fact"
+            elif frm == "trial_failed" and to == "trial":
+                ok, why = "gold_overturned" in kinds, "needs a gold_overturned fact (#54)"
             elif to == "probation":
                 ok = frm in SPOT_CHECK_STATUSES and "check_fail" in kinds
                 why = "needs a check_fail fact while standard/flagged/reviewer"
@@ -495,8 +563,13 @@ async def _check_ladder_replay(idc: asyncpg.Connection, rep: Report) -> None:
             if n_after:
                 rep.add("I8", f"status {st} but {n_after} check_fail fact(s) since entering it "
                         "(should be probation)", worker_id=wid)
-        if st == "standard" and not w["flagged"] and cp + cf >= PROMOTION_MIN_CHECKS and \
-                cf / (cp + cf) <= PROMOTION_MAX_FAIL_RATE:
+        last_override = bool(chain) and ((chain[-1]["detail"] if not isinstance(chain[-1]["detail"], str)
+                                          else json.loads(chain[-1]["detail"])) or {}).get("reason") == "admin_override"
+        if (w["trial_reset_seq"] or 0) != (resets.get(wid) or 0):
+            rep.add("I8", f"workers.trial_reset_seq={w['trial_reset_seq']} but the last reinstate-to-trial "
+                    f"override has seq {resets.get(wid)}", worker_id=wid)
+        if st == "standard" and not w["flagged"] and not last_override and \
+                cp + cf >= PROMOTION_MIN_CHECKS and cf / (cp + cf) <= PROMOTION_MAX_FAIL_RATE:
             rep.add("I8", f"standard worker meets promotion ({cp} passes, {cf} fails) but not reviewer",
                     worker_id=wid)
         if st == "probation":
@@ -557,6 +630,19 @@ async def _check_shard(sid: str, dsn: str, rep: Report, world: World, acks: list
         for r in await _fetch(conn, "SELECT task_id, entry_type, count(*) n FROM work_ledger "
                                   "GROUP BY 1,2 HAVING count(*) > 1 LIMIT 1000"):
             V("I2", f"{r['n']} work_ledger '{r['entry_type']}' rows for one task", task_id=r["task_id"])
+        # label_corrections (decisions.md #49): at most one correction per review (also a UNIQUE),
+        # and a correction lives in its task's bucket and names that task's label.
+        for r in await _fetch(conn, "SELECT review_id, count(*) n FROM label_corrections GROUP BY 1 "
+                                  "HAVING count(*) > 1 LIMIT 1000"):
+            V("I2", f"{r['n']} label_corrections for one review", review_id=r["review_id"])
+        for r in await _fetch(conn,
+                "SELECT c.correction_id, c.bucket, t.bucket tb, lv.task_id lt FROM label_corrections c "
+                "LEFT JOIN tasks t ON t.task_id = c.task_id "
+                "LEFT JOIN label_versions lv ON lv.label_id = c.label_id "
+                "WHERE t.bucket IS DISTINCT FROM c.bucket OR lv.task_id IS DISTINCT FROM c.task_id "
+                "LIMIT 1000"):
+            V("I6", f"label correction in bucket {r['bucket']} but its task is in bucket {r['tb']} "
+              f"(label's task {r['lt']})", correction_id=r["correction_id"])
 
         # ------------------------------------------------------------------ I3 (DB side)
         for r in await _fetch(conn, 
@@ -579,11 +665,36 @@ async def _check_shard(sid: str, dsn: str, rep: Report, world: World, acks: list
                 "WHERE coalesce(l.mx, 0) <> t.lease_version LIMIT 1000"):
             V("I3", f"tasks.lease_version={r['lease_version']} but last leases row is {r['mx']}",
               task_id=r["task_id"])
-        # extra: §4 LEASE_EXPIRED — a label must not be created after its lease expired
+        # decisions.md #74: a skipped task never comes back to the skipper: they stay in the task's
+        # excluded_workers and never hold a lease newer than the skipped one. Three image_broken skips
+        # of one asset (distinct workers) flag it.
+        for r in await _fetch(conn,
+                "SELECT k.task_id, k.worker_id, k.lease_version, "
+                " NOT (k.worker_id = ANY(t.excluded_workers)) AS unexcluded, "
+                " (SELECT max(l.lease_version) FROM leases l WHERE l.task_id = k.task_id "
+                "    AND l.worker_id = k.worker_id) AS last_lease "
+                "FROM task_skips k JOIN tasks t ON t.task_id = k.task_id LIMIT 100000"):
+            if r["unexcluded"]:
+                V("I3", "a worker who skipped the task is not in its excluded_workers",
+                  task_id=r["task_id"], worker_id=r["worker_id"])
+            if r["last_lease"] is not None and r["last_lease"] > r["lease_version"]:
+                V("I3", f"a worker who skipped the task (lease {r['lease_version']}) leased it again "
+                  f"(lease {r['last_lease']})", task_id=r["task_id"], worker_id=r["worker_id"])
+        for r in await _fetch(conn,
+                "SELECT k.asset_id, count(DISTINCT k.worker_id) n FROM task_skips k JOIN assets a "
+                " ON a.asset_id = k.asset_id WHERE k.reason = 'image_broken' AND NOT a.broken_flagged "
+                "GROUP BY k.asset_id HAVING count(DISTINCT k.worker_id) >= 3 LIMIT 1000"):
+            V("I3", f"{r['n']} image_broken skips but the asset is not broken_flagged", asset_id=r["asset_id"])
+        # extra: §4 LEASE_EXPIRED — a label must not be created after its lease expired, EXCEPT a late
+        # submit (decisions.md #72): at most 30 minutes after, by the same worker, which re-leased the
+        # task in the same transaction (a leases row version + 1, granted with the label)
         for r in await _fetch(conn, 
                 "SELECT lv.label_id, lv.task_id, lv.created_at, l.expires_at FROM label_versions lv "
                 "JOIN leases l ON l.task_id=lv.task_id AND l.lease_version=lv.lease_version "
-                "WHERE lv.created_at > l.expires_at LIMIT 1000"):
+                "WHERE lv.created_at > l.expires_at AND NOT ("
+                " lv.created_at - l.expires_at <= interval '30 minutes' AND EXISTS ("
+                "  SELECT 1 FROM leases n WHERE n.task_id = lv.task_id AND n.lease_version = lv.lease_version + 1 "
+                "   AND n.worker_id = lv.worker_id AND n.granted_at = lv.created_at)) LIMIT 1000"):
             X("X-expired-submit", f"label created {r['created_at']} after its lease expired "
               f"{r['expires_at']}", label_id=r["label_id"], task_id=r["task_id"])
 
@@ -613,6 +724,21 @@ async def _check_shard(sid: str, dsn: str, rep: Report, world: World, acks: list
                 "WHERE lv.worker_id <> r.labeler_id OR lv.task_id <> r.reviewed_task_id LIMIT 1000"):
             X("X-review-labeler", "reviews.labeler_id/reviewed_task_id disagree with the label",
               review_id=r["review_id"])
+
+        # Admin never resolves own or own-reviewed work (decisions.md #60): resolved_by is neither the
+        # labeler of the disputed task, nor the reviewer of the review behind it, nor a pair worker.
+        for r in await _fetch(conn,
+                "SELECT d.dispute_id, d.resolved_by FROM disputes d "
+                "LEFT JOIN label_versions lv ON lv.task_id = d.task_id "
+                "LEFT JOIN reviews rv ON rv.review_id = d.ref_id "
+                " AND d.kind IN ('review_rejected','recheck_failed') "
+                "LEFT JOIN consensus_pairs cp ON cp.pair_id = d.ref_id "
+                " AND d.kind = 'consensus_disagreement' "
+                "WHERE d.state = 'resolved' AND d.resolved_by IS NOT NULL AND (d.resolved_by = lv.worker_id "
+                " OR d.resolved_by = rv.reviewer_id OR d.resolved_by IN (cp.first_worker_id, cp.second_worker_id)) "
+                "LIMIT 1000"):
+            V("I4", f"dispute resolved by {r['resolved_by']}, who labeled or reviewed the disputed work",
+              dispute_id=r["dispute_id"])
 
         # ------------------------------------------------------------------ I5
         for r in await _fetch(conn, 
@@ -688,9 +814,30 @@ async def _check_shard(sid: str, dsn: str, rep: Report, world: World, acks: list
             V("I10", "consensus disagreement without a dispute for this task", pair_id=r["pair_id"],
               task_id=r["task_id"])
         for r in await _fetch(conn, 
-                "SELECT r.review_id FROM reviews r WHERE r.decision='reject' AND NOT EXISTS (SELECT 1 "
-                "FROM disputes d WHERE d.ref_id = r.review_id) LIMIT 1000"):
+                "SELECT r.review_id FROM reviews r WHERE (r.decision='reject' OR r.outcome='reject') "
+                "AND NOT EXISTS (SELECT 1 FROM disputes d WHERE d.ref_id = r.review_id) LIMIT 1000"):
             V("I10", "rejected review without a dispute (ref_id = review_id)", review_id=r["review_id"])
+
+        # A pair's two disputes are resolved by ONE card (decisions.md #60). Scoped to disputes that
+        # carry a card_ref (a card resolve), so pairs resolved one by one through the detail route
+        # stay legal: a card-resolved dispute never has an open sibling, its sibling's card_ref,
+        # admin and choice agree, and its card_ref is the one its (bucket, ref_id) implies.
+        for r in await _fetch(conn,
+                "SELECT d.dispute_id, s.dispute_id AS sibling, s.state, s.card_ref, s.resolved_by, s.choice, "
+                " d.card_ref AS dc, d.resolved_by AS dr, d.choice AS dch "
+                "FROM disputes d JOIN disputes s ON s.ref_id = d.ref_id AND s.dispute_id <> d.dispute_id "
+                " AND s.kind = d.kind WHERE d.kind = 'consensus_disagreement' AND d.card_ref IS NOT NULL "
+                "AND (s.state = 'open' OR (s.card_ref IS NOT NULL AND (s.card_ref IS DISTINCT FROM d.card_ref "
+                " OR s.resolved_by IS DISTINCT FROM d.resolved_by OR s.choice IS DISTINCT FROM d.choice))) "
+                "LIMIT 1000"):
+            V("I10", "a pair's disputes were not resolved by one card (sibling open, or another card, "
+              "admin or choice)", dispute_id=r["dispute_id"], sibling=r["sibling"])
+        for r in await _fetch(conn,
+                "SELECT d.dispute_id, d.card_ref FROM disputes d WHERE d.card_ref IS NOT NULL AND "
+                "d.card_ref <> 'c' || lpad(to_hex(d.bucket), 3, '0') || "
+                "replace(COALESCE(d.ref_id, d.dispute_id)::text, '-', '') LIMIT 1000"):
+            V("I10", "dispute's card_ref is not the card its (bucket, ref_id) implies",
+              dispute_id=r["dispute_id"])
 
         # ------------------------------------------------------------------ I11
         # Set-based (hash joins, no per-row subplans): one pass over tasks.
@@ -698,28 +845,37 @@ async def _check_shard(sid: str, dsn: str, rep: Report, world: World, acks: list
         WITH l AS (SELECT task_id, bool_or(entry_type='approved') a, bool_or(entry_type='reversal') r,
                           count(*) n FROM work_ledger GROUP BY task_id),
              rc AS (SELECT DISTINCT parent_task_id FROM tasks WHERE kind = 'recheck'),
+             ac AS (SELECT DISTINCT task_id FROM disputes WHERE resolution = 'accept_correction'),
              ob AS (SELECT bucket FROM owned_buckets WHERE state = 'active'),
              t AS (SELECT t.task_id, t.kind, t.state,
-                          (t.state IN ('approved','recheck_pending') OR rc.parent_task_id IS NOT NULL) AS ever
+                          (t.state IN ('approved','recheck_pending') OR rc.parent_task_id IS NOT NULL) AS ever,
+                          ac.task_id IS NOT NULL AS ac
                      FROM tasks t JOIN ob ON ob.bucket = t.bucket
                      LEFT JOIN rc ON rc.parent_task_id = t.task_id
+                     LEFT JOIN ac ON ac.task_id = t.task_id
                     WHERE t.kind IN ('label','double_label')
                    UNION ALL
-                   SELECT t.task_id, t.kind, t.state, false FROM tasks t
+                   SELECT t.task_id, t.kind, t.state, false, false FROM tasks t
                      JOIN (SELECT DISTINCT task_id FROM work_ledger) w ON w.task_id = t.task_id
                     WHERE t.kind NOT IN ('label','double_label'))
-        SELECT t.task_id, t.kind, t.state, t.ever, coalesce(l.a,false) a, coalesce(l.r,false) r,
-               coalesce(l.n,0) n
+        SELECT t.task_id, t.kind, t.state, t.ever, t.ac, coalesce(l.a,false) a,
+               coalesce(l.r,false) r, coalesce(l.n,0) n
           FROM t LEFT JOIN l ON l.task_id = t.task_id
-         WHERE (t.kind IN ('label','double_label') AND (
+         WHERE (t.kind IN ('label','double_label') AND NOT t.ac AND (
                  (t.ever AND NOT coalesce(l.a,false)) OR (coalesce(l.a,false) AND NOT t.ever)
               OR (t.state='rejected' AND coalesce(l.a,false) AND NOT coalesce(l.r,false))
+              OR (coalesce(l.r,false) AND NOT coalesce(l.a,false))))
+            -- decisions.md #53: approved via accept_correction = unpaid; paid earlier => reversed
+            OR (t.kind IN ('label','double_label') AND t.ac AND (
+                 (coalesce(l.a,false) AND NOT coalesce(l.r,false))
               OR (coalesce(l.r,false) AND NOT coalesce(l.a,false))))
             OR (t.kind NOT IN ('label','double_label') AND coalesce(l.n,0) > 0)
          LIMIT 1000"""
         for r in await _fetch(conn, ledger_sql):
             if r["kind"] not in ("label", "double_label"):
                 why = f"{r['kind']} task has {r['n']} ledger row(s) (gold/review work is never ledgered)"
+            elif r["ac"] and r["a"] and not r["r"]:
+                why = "approved via accept_correction but the labeler is still paid (no reversal)"
             elif r["ever"] and not r["a"]:
                 why = f"task was approved (state {r['state']}) but has no 'approved' ledger row"
             elif r["a"] and not r["ever"]:
@@ -910,7 +1066,10 @@ async def _check_cutoff(world: World, rep: Report, lock: asyncio.Lock) -> None:
                 "AND t.kind <> 'gold' AND t.state NOT IN ('in_review','in_consensus','disputed',"
                 "'rejected','recheck_pending') AND NOT EXISTS (SELECT 1 FROM reviews r WHERE "
                 "r.reviewed_task_id = t.task_id AND r.is_recheck) AND EXISTS (SELECT 1 FROM "
-                "owned_buckets ob WHERE ob.bucket = t.bucket AND ob.state='active') LIMIT 1000", wids)
+                "owned_buckets ob WHERE ob.bucket = t.bucket AND ob.state='active') "
+                # decisions.md #53: approved via accept_correction needs no recheck
+                "AND NOT EXISTS (SELECT 1 FROM disputes d WHERE d.task_id = t.task_id "
+                "AND d.resolution = 'accept_correction') LIMIT 1000", wids)
             late = await _fetch(conn, 
                 "SELECT lv.label_id, lv.worker_id, lv.created_at FROM label_versions lv JOIN "
                 "unnest($1::uuid[], $2::timestamptz[]) c(w, t) ON c.w = lv.worker_id "
@@ -1083,6 +1242,117 @@ async def check(identity_dsn: str, run_dir: str | os.PathLike | None = None, *,
     return rep
 
 
+
+# =========================================================================== I13: an export file
+
+_UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+_HEX32_RE = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{32}(?![0-9a-fA-F])")
+_EXPORT_KEYS = {"export_version", "project_id", "task_id", "asset", "schema_id", "schema_version", "source", "label"}
+_EXPECTED_EXPORT_SQL = """
+SELECT t.task_id, t.project_id,
+       lv.payload AS original,
+       (SELECT c.payload FROM label_corrections c JOIN reviews r ON r.review_id = c.review_id
+         WHERE c.task_id = t.task_id
+           AND (r.outcome = 'approve' OR EXISTS (SELECT 1 FROM disputes d WHERE d.ref_id = c.review_id
+                                                  AND d.resolution = 'accept_correction'))
+         ORDER BY c.created_at DESC, c.correction_id DESC LIMIT 1) AS corrected,
+       EXISTS (SELECT 1 FROM export_exclusions x WHERE x.label_id = lv.label_id) AS excluded
+  FROM tasks t JOIN label_versions lv ON lv.task_id = t.task_id
+ WHERE t.state = 'approved' AND t.kind IN ('label','double_label')
+   AND EXISTS (SELECT 1 FROM owned_buckets ob WHERE ob.bucket = t.bucket AND ob.state = 'active')
+   AND ($1::uuid IS NULL OR t.project_id = $1)
+"""
+_PEOPLE_SQL = (
+    "SELECT worker_id AS w FROM label_versions UNION SELECT reviewer_id FROM reviews "
+    "UNION SELECT labeler_id FROM reviews UNION SELECT resolved_by FROM disputes WHERE resolved_by IS NOT NULL "
+    "UNION SELECT first_worker_id FROM consensus_pairs UNION SELECT second_worker_id FROM consensus_pairs "
+    "UNION SELECT reviewer_id FROM label_corrections UNION SELECT worker_id FROM work_ledger")
+
+
+async def check_export(identity_dsn: str, lines: Iterable[str], project_id: UUID | None = None,
+                       rep: Report | None = None) -> Report:
+    """I13: an export file (docs/contracts/export.md) agrees with the database.
+
+    * every line is valid JSON of export_version 1 with exactly the documented fields;
+    * NO worker, reviewer or admin id appears anywhere in a line (checked two ways: the ids of every
+      person the databases know, and no uuid other than the line's project, task and asset);
+    * the file holds exactly one line per approved work task (state `approved`, kind label or
+      double_label) in an active bucket, none for any other task, none twice;
+    * the label is the latest APPLIED correction when there is one (a minor fix, or a major fix an admin
+      accepted), else the original label; a task whose original is excluded and has no applied
+      correction is absent. Computed here in SQL, not with `pick_export`.
+    """
+    rep = rep or Report()
+    idc = await _connect(identity_dsn)
+    try:
+        shards = {r["shard_id"]: r["dsn"] for r in await idc.fetch(
+            "SELECT shard_id, dsn FROM shards WHERE state IN ('active','draining')")}
+        people = {r["worker_id"] for r in await idc.fetch("SELECT worker_id FROM workers")}
+        people |= {r["requested_by"] for r in await idc.fetch("SELECT requested_by FROM export_jobs")}
+    finally:
+        await idc.close()
+    expected: dict[UUID, tuple[UUID, str, Any]] = {}
+    for sid, dsn in shards.items():
+        c = await _connect(dsn)
+        try:
+            people |= {r["w"] for r in await c.fetch(_PEOPLE_SQL) if r["w"] is not None}
+            for r in await c.fetch(_EXPECTED_EXPORT_SQL, project_id):
+                if r["corrected"] is not None:
+                    expected[r["task_id"]] = (r["project_id"], "correction", r["corrected"])
+                elif not r["excluded"]:
+                    expected[r["task_id"]] = (r["project_id"], "original", r["original"])
+        finally:
+            await c.close()
+    needles = {str(w) for w in people} | {str(w).replace("-", "") for w in people}
+    seen: dict[UUID, int] = {}
+    n = 0
+    for i, raw in enumerate(lines, 1):
+        raw = raw.rstrip("\n")
+        if not raw:
+            continue
+        n += 1
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            rep.add("I13", "an export line is not JSON", line=i)
+            continue
+        if not isinstance(d, dict) or set(d) != _EXPORT_KEYS or d.get("export_version") != 1 \
+                or not isinstance(d.get("asset"), dict) or set(d["asset"]) != {"asset_id", "sha256", "width", "height"}:
+            rep.add("I13", "an export line does not have the export_version 1 fields", line=i)
+            continue
+        low = raw.lower()
+        hit = [x for x in needles if x in low]
+        if hit:
+            rep.add("I13", "an export line carries a worker, reviewer or admin id", line=i, id=hit[0])
+        allowed = {str(d["project_id"]).lower(), str(d["task_id"]).lower(), str(d["asset"]["asset_id"]).lower()}
+        stray = {u.lower() for u in _UUID_RE.findall(raw)} - allowed
+        stray |= {u.lower() for u in _HEX32_RE.findall(raw) if u.lower() not in {a.replace("-", "") for a in allowed}}
+        if stray:
+            rep.add("I13", "an export line carries an id that is not project, task or asset", line=i, id=sorted(stray)[0])
+        try:
+            tid = UUID(str(d["task_id"]))
+        except ValueError:
+            rep.add("I13", "an export line has no valid task_id", line=i)
+            continue
+        seen[tid] = seen.get(tid, 0) + 1
+        want = expected.get(tid)
+        if want is None:
+            rep.add("I13", "an export line for a task that is not approved work (or whose label is excluded)",
+                    line=i, task=tid)
+        else:
+            proj, source, payload = want
+            if str(proj) != str(d["project_id"]) or d["source"] != source or d["label"] != payload:
+                rep.add("I13", f"an export line does not carry the {source} label the rule picks", line=i, task=tid)
+    for tid, k in seen.items():
+        if k > 1:
+            rep.add("I13", "a task is exported more than once", task=tid, times=k)
+    for tid in expected:
+        if tid not in seen:
+            rep.add("I13", "an approved task is missing from the export", task=tid)
+    rep.stats["export_lines"] = n
+    return rep
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m tests.invariants.check", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1096,6 +1366,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--audit-bucket", default=None,
                     help="read audit JSONL from this S3 bucket (e.g. cpx-audit) via --aws-endpoint")
     ap.add_argument("--aws-endpoint", default=None, help="S3 endpoint (default Settings/CORPUS_AWS_ENDPOINT)")
+    ap.add_argument("--export", default=None, help="an export JSONL file to check against the databases (I13)")
+    ap.add_argument("--export-project", default=None, help="project id the export file covers (default: all)")
     a = ap.parse_args(argv)
     prev = None
     if a.prev_counts:
@@ -1103,6 +1375,9 @@ def main(argv: list[str] | None = None) -> int:
     rep = asyncio.run(check(a.identity, a.run, prev_counts=prev, probe=not a.no_probe,
                             metrics_path=a.metrics, audit_bucket=a.audit_bucket,
                             aws_endpoint=a.aws_endpoint))
+    if a.export:
+        pid = UUID(a.export_project) if a.export_project else None
+        asyncio.run(check_export(a.identity, Path(a.export).read_text().splitlines(), pid, rep))
     print(rep.summary())
     if a.json:
         Path(a.json).write_text(json.dumps(rep.to_json(), indent=1, default=str))

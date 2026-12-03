@@ -127,8 +127,6 @@ async def test_audit_trail_is_ordered_per_aggregate_in_outbox(stack):
     assert "ConsensusCompared" in types and types.count("WorkApproved") >= 2
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="FINDING-102: PgLadder is built without a publisher (api.app.build_services, "
-                   "cli.cmd_ladder), so WorkerStatusChanged is never published to the events topic")
 async def test_status_change_publishes_worker_status_changed_event(stack):
     """behavior.md 7: every status change publishes WorkerStatusChanged (events.json)."""
     from corpus.events.tests.helpers import Collector

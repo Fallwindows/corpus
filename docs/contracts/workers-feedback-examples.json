@@ -1,0 +1,176 @@
+{
+  "_comment": "Example responses for UI stage steps 7 and 8 (workers admin, labeler feedback). Validated against interfaces.* by tests/unit/test_workers_contract.py. Ids are fixed so the web fake APIs can reuse them.",
+  "worker_page": {
+    "items": [
+      {
+        "worker_id": "00000000-0000-0000-0000-0000000000a1",
+        "display_name": "Rita",
+        "country": "MX",
+        "status": "reviewer",
+        "status_version": 4,
+        "flagged": false,
+        "trial_passes": 20,
+        "checks_passed": 412,
+        "checks_failed": 3,
+        "fail_rate": 0.0072,
+        "created_at": "2026-11-20T15:02:11Z",
+        "reviewer": {"calls": 31, "upheld": 24, "overturned": 7, "upheld_rate": 0.774, "last100_calls": 31, "last100_upheld_rate": 0.774, "below_threshold": true},
+        "saga": null
+      },
+      {
+        "worker_id": "00000000-0000-0000-0000-0000000000a2",
+        "display_name": "Tom",
+        "country": "CO",
+        "status": "probation",
+        "status_version": 3,
+        "flagged": false,
+        "trial_passes": 20,
+        "checks_passed": 55,
+        "checks_failed": 4,
+        "fail_rate": 0.0678,
+        "created_at": "2026-11-24T09:30:00Z",
+        "reviewer": null,
+        "saga": {"saga_id": "00000000-0000-0000-0000-0000000000b1", "kind": "probation_recheck", "state": "waiting_results", "queued": 18, "passed": 11, "failed": 2, "created_at": "2026-12-02T08:10:00Z", "updated_at": "2026-12-02T08:41:00Z"}
+      }
+    ],
+    "next_cursor": "MjAyNi0xMS0yNFQwOTozMDowMFp8MDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMGEy"
+  },
+  "worker_detail": {
+    "worker_id": "00000000-0000-0000-0000-0000000000a2",
+    "display_name": "Tom",
+    "country": "CO",
+    "status": "probation",
+    "status_version": 3,
+    "flagged": false,
+    "trial_passes": 20,
+    "checks_passed": 55,
+    "checks_failed": 4,
+    "fail_rate": 0.0678,
+    "created_at": "2026-11-24T09:30:00Z",
+    "reviewer": null,
+    "saga": {"saga_id": "00000000-0000-0000-0000-0000000000b1", "kind": "probation_recheck", "state": "waiting_results", "queued": 18, "passed": 11, "failed": 2, "created_at": "2026-12-02T08:10:00Z", "updated_at": "2026-12-02T08:41:00Z"},
+    "timezone": "America/Bogota",
+    "updated_at": "2026-12-02T08:41:00Z",
+    "trial_size": 20,
+    "gold_project_id": "00000000-0000-0000-0000-000000000001",
+    "checks_total": 59,
+    "labels_total": 143,
+    "labels_7d": 98,
+    "open_disputes": 2,
+    "sagas": [
+      {"saga_id": "00000000-0000-0000-0000-0000000000b1", "kind": "probation_recheck", "state": "waiting_results", "queued": 18, "passed": 11, "failed": 2, "created_at": "2026-12-02T08:10:00Z", "updated_at": "2026-12-02T08:41:00Z"}
+    ],
+    "recent_labels": [
+      {"task_ref": "t1a3000000000000000000000000000000c8", "label_id": "00000000-0000-0000-0000-0000000000c1", "created_at": "2026-12-02T08:39:12Z", "outcome": "approved"},
+      {"task_ref": "t1a3000000000000000000000000000000c9", "label_id": "00000000-0000-0000-0000-0000000000c2", "created_at": "2026-12-02T08:36:40Z", "outcome": "corrected"}
+    ],
+    "recent_facts": [
+      {"entry_id": "e0000000-0000-0000-0000-0000000000d1", "at": "2026-12-02T08:40:00Z", "kind": "check_fail", "task_ref": "t1a3000000000000000000000000000000c9", "reason": "review_rejected", "detail": {}}
+    ],
+    "allowed_actions": ["cut_off"]
+  },
+  "history": {
+    "items": [
+      {"entry_id": "saga:00000000-0000-0000-0000-0000000000b1:start", "at": "2026-12-02T08:10:00Z", "kind": "saga_started", "saga_id": "00000000-0000-0000-0000-0000000000b1", "saga_kind": "probation_recheck", "saga_state": "running", "detail": {}},
+      {"entry_id": "e0000000-0000-0000-0000-0000000000d2", "at": "2026-12-02T08:10:00Z", "kind": "admin_override", "action": "probation", "admin_id": "00000000-0000-0000-0000-0000000000ad", "note": "Three boxes on cows only in the last batch", "from_status": "standard", "to_status": "probation", "reason": "admin_override", "detail": {"status_version": 3}},
+      {"entry_id": "e0000000-0000-0000-0000-0000000000d3", "at": "2026-12-01T17:22:00Z", "kind": "check_pass", "task_ref": "t1a3000000000000000000000000000000c1", "detail": {}},
+      {"entry_id": "e0000000-0000-0000-0000-0000000000d4", "at": "2026-11-24T10:55:00Z", "kind": "status_change", "from_status": "trial", "to_status": "standard", "reason": "trial_passed", "detail": {"status_version": 2}}
+    ],
+    "next_cursor": null
+  },
+  "status_action_request": {
+    "action": "cut_off",
+    "expected_status_version": 3,
+    "note": "Second serious fail this week",
+    "clear_flag": false
+  },
+  "status_action_result_cut_off": {
+    "action": "cut_off",
+    "from_status": "probation",
+    "to_status": "cut_off",
+    "saga": {"saga_id": "00000000-0000-0000-0000-0000000000b2", "kind": "cutoff_recheck", "state": "running", "queued": 0, "passed": 0, "failed": 0, "created_at": "2026-12-02T09:02:00Z", "updated_at": "2026-12-02T09:02:00Z"},
+    "message": "Tom is cut off: no new work, and all of their past work is queued for recheck.",
+    "worker": {
+      "worker_id": "00000000-0000-0000-0000-0000000000a2", "display_name": "Tom", "country": "CO", "status": "cut_off",
+      "status_version": 4, "flagged": false, "trial_passes": 20, "checks_passed": 55, "checks_failed": 4, "fail_rate": 0.0678,
+      "created_at": "2026-11-24T09:30:00Z", "reviewer": null,
+      "saga": {"saga_id": "00000000-0000-0000-0000-0000000000b2", "kind": "cutoff_recheck", "state": "running", "queued": 0, "passed": 0, "failed": 0, "created_at": "2026-12-02T09:02:00Z", "updated_at": "2026-12-02T09:02:00Z"}
+    }
+  },
+  "status_action_result_reinstate_cut_off": {
+    "action": "reinstate",
+    "from_status": "cut_off",
+    "to_status": "standard",
+    "saga": null,
+    "message": "Reinstated as standard and flagged. Work that was already rejected stays rejected; exclusions and reversals already applied stay; a recheck that is still running is not cancelled.",
+    "worker": {
+      "worker_id": "00000000-0000-0000-0000-0000000000a3", "display_name": "Luis", "country": "US", "status": "standard",
+      "status_version": 6, "flagged": true, "trial_passes": 20, "checks_passed": 80, "checks_failed": 9, "fail_rate": 0.101,
+      "created_at": "2026-11-21T12:00:00Z", "reviewer": null, "saga": null
+    }
+  },
+  "error_not_enough_gold": {
+    "error": {"code": "NOT_ENOUGH_GOLD", "message": "reinstate needs 20 unseen gold assets for this worker in project Pasture counts; only 14 are left. Upload more gold first."}
+  },
+  "me": {
+    "worker_id": "00000000-0000-0000-0000-0000000000a2",
+    "status": "standard",
+    "status_version": 2,
+    "flagged": false,
+    "trial_passes": 20,
+    "checks_passed": 55,
+    "checks_failed": 4,
+    "timezone": "America/Bogota",
+    "trial_size": 20,
+    "today": "2026-12-02",
+    "labels_today": 12,
+    "approved_today": 9,
+    "corrected_today": 1,
+    "feedback_unseen": 3,
+    "corrections_unseen": 2
+  },
+  "timezone_request": {"tz": "America/Bogota"},
+  "timezone_result": {"timezone": "America/Bogota"},
+  "feedback_page": {
+    "items": [
+      {"feedback_id": "00000000-0000-0000-0000-0000000000f1", "task_ref": "t1a3000000000000000000000000000000c9", "created_at": "2026-12-02T08:36:50Z", "updated_at": "2026-12-02T08:40:00Z", "source": "admin", "outcome": "rejected", "severity": "major", "is_recheck": false, "seen": false, "has_detail": true},
+      {"feedback_id": "00000000-0000-0000-0000-0000000000f2", "task_ref": "t1a3000000000000000000000000000000c8", "created_at": "2026-12-02T08:20:10Z", "updated_at": "2026-12-02T08:20:10Z", "source": "correction", "outcome": "corrected", "severity": "minor", "is_recheck": false, "seen": false, "has_detail": true},
+      {"feedback_id": "00000000-0000-0000-0000-0000000000f3", "task_ref": "t1a3000000000000000000000000000000b7", "created_at": "2026-12-01T16:00:00Z", "updated_at": "2026-12-01T16:00:00Z", "source": "gold", "outcome": "passed", "severity": null, "is_recheck": false, "seen": true, "has_detail": false}
+    ],
+    "next_cursor": null,
+    "unseen": 2,
+    "corrections_unseen": 2
+  },
+  "feedback_detail_corrected": {
+    "feedback": {"feedback_id": "00000000-0000-0000-0000-0000000000f2", "task_ref": "t1a3000000000000000000000000000000c8", "created_at": "2026-12-02T08:20:10Z", "updated_at": "2026-12-02T08:20:10Z", "source": "correction", "outcome": "corrected", "severity": "minor", "is_recheck": false, "seen": false, "has_detail": true},
+    "asset": {"asset_id": "00000000-0000-0000-0000-00000000000a", "media_type": "image", "thumb_url": "https://media.example/thumbs/abc.jpg", "media_url": "https://media.example/abc.jpg", "work_url": "https://media.example/work/abc.webp", "width": 1280, "height": 960},
+    "project": {
+      "name": "Pasture counts",
+      "classes": [
+        {"id": "cow", "label_en": "Cow", "label_es": "Vaca", "color": "#1f6feb"},
+        {"id": "calf", "label_en": "Calf", "label_es": "Becerro", "color": "#e4572e"}
+      ],
+      "instructions_md": "Draw one box around **each** animal. Calves are under a year.",
+      "multi_label": false, "config_version": 3, "class_examples": {}, "fix_allowed": true
+    },
+    "schema_id": "bbox",
+    "schema_version": 1,
+    "original": {"payload": {"boxes": [{"x": 100, "y": 120, "w": 200, "h": 180, "cls": "cow"}]}, "created_at": "2026-12-02T08:19:40Z"},
+    "corrected": {"payload": {"boxes": [{"x": 104, "y": 118, "w": 204, "h": 184, "cls": "cow"}]}, "created_at": "2026-12-02T08:20:10Z", "severity": "minor", "score": 0.93},
+    "reason": {"chips": ["box_too_tight"], "note": "A little more of the back leg."},
+    "admin_note": null
+  },
+  "release_skip_request": {"lease_token": 3, "skip": true, "reason": "image_broken"},
+  "release_skip_result": {"task_ref": "t1a3000000000000000000000000000000c8", "released": true, "skipped": true},
+  "submit_late_result": {"label_id": "00000000-0000-0000-0000-0000000000c3", "task_ref": "t1a3000000000000000000000000000000c8", "next_state": "approved", "late": true},
+  "reviewer_calls": {
+    "summary": {"calls": 31, "upheld": 24, "overturned": 7, "upheld_rate": 0.774, "last100_calls": 31, "last100_upheld_rate": 0.774, "below_threshold": true},
+    "items": [
+      {"task_ref": "t1a3000000000000000000000000000000d1", "decided_at": "2026-12-02T07:55:00Z", "call": "reject", "admin_choice": "overturn", "admin_note": "The box is fine; the pole is not an animal."},
+      {"task_ref": "t1a3000000000000000000000000000000d2", "decided_at": "2026-12-01T19:10:00Z", "call": "fix", "admin_choice": "keep_original", "admin_note": null}
+    ],
+    "next_cursor": null
+  },
+  "feedback_seen_request": {"up_to": "2026-12-02T09:00:00Z"},
+  "feedback_seen_result": {"seen_at": "2026-12-02T09:00:00Z", "unseen": 0}
+}

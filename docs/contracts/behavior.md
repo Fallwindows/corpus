@@ -69,6 +69,10 @@ transaction (if it fails, try the next candidate). Set `state='leased'`, `lease_
 `leased_by`, `lease_expires_at = now() + project.lease_seconds`; insert `leases`; outbox `TaskLeased`.
 Return `Lease{task_ref, lease_token=lease_version, expires_at, asset, kind, ...}`. No candidate → try
 the next shard in claim order; none anywhere → `None` (API 204).
+- **Release** (`TaskEngine.release`): back to `queued`, outbox `LeaseExpired`. With `skip` (decisions.md
+  #74) the same transaction appends the worker to `excluded_workers`, inserts `task_skips`, emits
+  `TaskSkipped`; gold tasks cannot be skipped (`INVALID_STATE`); the third `image_broken` skip of an
+  asset (asset row locked first) sets `assets.broken_flagged` and emits `AssetBrokenFlagged`.
 - **Sweeper** (`TaskEngine.sweep_expired`, one loop per shard, every 1 s): `leased` rows with
   `lease_expires_at < now()` in active buckets → `queued` (`leased_by`/`lease_expires_at` NULL),
   outbox `LeaseExpired`. Batches of ≤1000 with `FOR UPDATE SKIP LOCKED`. The `leased→leased`
@@ -100,6 +104,11 @@ Single transaction on the owning shard:
    `state <> 'leased'` → `INVALID_STATE` (409). `leased_by <> worker` or `lease_version <> token` →
    `LEASE_MISMATCH` (409). `lease_expires_at < now()` → `LEASE_EXPIRED` (409).
    worker ∈ excluded_workers → `WORKER_NOT_ALLOWED` (403).
+   **Late submit (decisions.md #72):** an expired lease still counts when the task is `queued` (or
+   `leased` to this worker and expired), `lease_version = token`, the last `leases` row is this
+   worker's and expired at most 30 min ago: re-lease (`lease_version + 1`, `leases` row, `TaskLeased`)
+   in the same transaction, then continue below; the label keeps the presented token; result
+   `late: true`. Any other queued task stays `INVALID_STATE`; older than 30 min `LEASE_EXPIRED`.
 4. Validate payload against the task-type JSON schema registry (`corpus/core/tasks/schemas.py`,
    v0 types: `bbox`, `classify`, `segment`(video time segments), `freeform`). Invalid → 422.
 5. Insert `label_versions` (label_id = uuid4) ; task → `submitted`.
@@ -155,6 +164,65 @@ Lock dispute (must be `open`, else `INVALID_STATE`) and its task (must be `dispu
   so the ladder can count a confirmed failure).
 - Disputes are listed from the OpenSearch read model; the resolve call always hits the shard.
 
+## 6a. Decision cards and Rapid Resolve (`PgDecisionService`, decisions.md #57-#66)
+A **card** is one decision over one or two disputes of ONE bucket (so one shard transaction).
+`card_ref` = `c` + bucket (3 hex) + 32 hex of `COALESCE(disputes.ref_id, disputes.dispute_id)`: the
+pair id for a disagreement (both disputes), the review id for a review_rejected / recheck_failed,
+the dispute id for a gold_failed. The ref is stable while one dispute of a pair is resolved alone
+(detail page): the card then covers the dispute(s) still open.
+
+| card_type | disputes | choice (key) | resolution applied to each dispute |
+|---|---|---|---|
+| disagreement | both `consensus_disagreement` of the pair (A = pair.first_task, B = second) | a_right (1) | A approve, B reject |
+| | | b_right (2) | A reject, B approve |
+| | | both_fine (3) | both approve |
+| | | both_wrong (4, note) | both reject |
+| review_reject | `review_rejected`, review has NO correction | uphold (R) | reject |
+| | | overturn (A) | approve |
+| major_fix | `review_rejected`, review HAS a correction | use_correction (C) | accept_correction |
+| | | keep_original (A) | approve |
+| | | both_wrong (R, note) | reject |
+| recheck_fail | `recheck_failed` | uphold (R) | reject |
+| | | overturn (A) | approve |
+| gold_fail | `gold_failed` | fail_stands (R) | reject |
+| | | pass_them (A) | approve |
+| | | gold_wrong (G, note) | approve + gold_wrong (#54) |
+
+Rules: every dispute behind the card is resolved by the same function as `AdminService.resolve`,
+in one transaction (all or none); a choice outside the card type's list is 422; the caller being
+the labeler or the reviewer on ANY dispute behind the card is 403 WORKER_NOT_ALLOWED (also on the
+single-dispute route); an already resolved card is 409 INVALID_STATE (exactly one of two concurrent
+resolvers wins); same Idempotency-Key + same body replays. The `disputes` row gets resolved_by,
+choice, card_ref, decision_ms, mode, reasons, suggestion_shown, suggestion_accepted, features
+(JSON: card type, scores, class pairs, ids: input for fitting better suggestions) and, for bulk,
+bulk_id. `DisputeResolved` carries resolved_by, choice, card_ref, mode. Reviewer grading (ladder
+consumer): `use_correction`/`uphold` = reviewer upheld; `overturn`/`keep_original`/`both_wrong` =
+overturned, as score_events `reviewer_upheld` / `reviewer_overturned` keyed on the event id.
+Reason chips: the admin's `reasons[]` (resolve) are free ids of at most 64 characters, stored as
+given; the agreed vocabulary is `wrong_class`, `missed_object`, `extra_object`, `box_too_loose`,
+`box_too_tight`, `blurry_image`, `unclear_instructions`, `gold_answer_wrong`, `other`. The
+reviewer's `reason` on a review stays a free string (the labeler app sends `<chip id>[: note]`,
+e.g. `wrong_class: thin and healthy cannot both apply`); the server does not validate either.
+`speed_nudge: true` on a resolve records that the client's speed check fired before this card
+(`disputes.features.speed_nudge`, plus a log line); nothing else changes.
+Audit sample: rapid-mode cards with `unit_hash(card_ref + "audit") < 0.05` get an `admin_audits`
+row after commit; a different admin answers blind; agreement feeds `stats/resolve`.
+
+## 6b. Progress, export and bulk dry run (`corpus/core/progress.py`, `corpus/core/export.py`, decisions.md #81-#87)
+
+Reads of many buckets (progress, export) never join across shards and never trust a shard for a bucket the
+router's map does not name: a bucket is read from the shard that owns it right now, inside `bucket_read`
+(read-only REPEATABLE READ + the readable-ownership check), and a `WrongShard` is retried through
+`router.with_bucket`. **Progress:** one snapshot per shard grouped by (bucket, project), merged in Python
+by the map; a bucket the mapped shard does not hold readable is read alone; an unreadable shard is
+`UNAVAILABLE`, never a partial answer; cached 30 s. **Export:** pages of 1000 tasks per bucket, keyset on
+`task_id`, each page its own `with_bucket` + `bucket_read`; the job row (`export_jobs`) has a heartbeat, a job
+silent for 60 s reads as failed; one active job per project; the file format is `docs/contracts/export.md`.
+**Bulk `dry_run`:** the real run's predicate and choice rules, no write of any kind (no idempotency row, no
+`bulk_id`, no event), no key / note / count needed; `capped` when more than 200 cards match. **Suggestions:**
+on every resolve the server stores `features.suggestion` (what it would suggest, `hidden` on audit-sampled
+cards) so `stats/resolve` can report accuracy.
+
 ## 7. Ladder (`corpus/identity`, consumes events; writes identity DB)
 All consumers are idempotent via `score_events.source_event_id` UNIQUE (insert first; conflict ⇒ skip).
 - **Trial**: `GoldScored{passed}`. pass → `trial_passes += 1`; when `trial_passes >= trial_size`
@@ -201,6 +269,14 @@ All consumers are idempotent via `score_events.source_event_id` UNIQUE (insert f
 - **Promotion**: status standard/flagged with `checks_passed + checks_failed >= PROMOTION_MIN_CHECKS
   = 200` and `checks_failed / total <= PROMOTION_MAX_FAIL_RATE = 0.01` and not flagged → `reviewer`.
   (Numbers are config; open business question.)
+- **Admin status actions** (decisions.md #68-#71, `PgLadder.admin_set_status`): probation | cut_off |
+  reinstate | promote | demote, with `expected_status_version`, a note and an Idempotency-Key, in one
+  identity transaction (worker row, then sagas): an `admin_override` fact (admin id, note, action,
+  from, to) + the `status_change` (reason `admin_override`), the saga for probation / cut_off (409 if
+  one of that kind is active), reinstate of `trial_failed` needing `trial_size` unseen gold assets
+  (`NOT_ENOUGH_GOLD`) and starting a new trial (gold facts before `workers.trial_reset_seq` no longer
+  count), cut_off → standard and demote → standard come back `flagged` so `_promotable` cannot undo them.
+  I8 replays the override.
 - Every status change: bump `status_version`, append `score_events(status_change)`, delete the Redis
   cache key, outbox-equivalent publish `WorkerStatusChanged` (identity DB has its own small outbox:
   v0 publishes directly after commit and the consumer side is idempotent — acceptable because the

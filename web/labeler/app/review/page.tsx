@@ -1,7 +1,7 @@
 "use client";
 
-import { TaskRunner } from "@/components/TaskRunner";
+import { ReviewRunner } from "@/components/ReviewRunner";
 
 export default function ReviewPage() {
-  return <TaskRunner role="reviewer" />;
+  return <ReviewRunner />;
 }

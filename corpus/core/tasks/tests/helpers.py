@@ -145,3 +145,16 @@ async def copy_bucket(env: Env, bucket: int, src: str, dst: str) -> None:
                         bucket, dst)
         await c.execute("UPDATE routing_version SET version=version+1 WHERE id=1")
     await dp.execute("UPDATE owned_buckets SET state='active' WHERE bucket=$1", bucket)
+
+
+async def age_lease(env: Env, bucket: int, task_id: UUID, seconds_ago: float) -> None:
+    """Simulated clock: the task's CURRENT lease ended `seconds_ago` ago (tasks.lease_expires_at while it
+    is leased, and the append-only leases row, in maintenance mode like the harness does)."""
+    from corpus.common.db import maintenance
+    pool = await env.pools.shard(await env.router.shard_for_bucket(bucket))
+    async with pool.acquire() as conn, maintenance(conn):
+        v = await conn.fetchval("UPDATE tasks SET lease_expires_at = CASE WHEN state='leased' THEN "
+                                "now() - make_interval(secs => $2) ELSE lease_expires_at END "
+                                "WHERE task_id=$1 RETURNING lease_version", task_id, seconds_ago)
+        await conn.execute("UPDATE leases SET expires_at = now() - make_interval(secs => $3) "
+                           "WHERE task_id=$1 AND lease_version=$2", task_id, v, seconds_ago)

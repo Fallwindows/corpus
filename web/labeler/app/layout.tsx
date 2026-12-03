@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist } from "next/font/google";
 import type { ReactNode } from "react";
 import { AppProvider } from "@/components/AppProvider";
-import { DemoBanner, Toasts, TopBar } from "@/components/Chrome";
+import { DemoBanner, RefusedBanner, Toasts, TopBar } from "@/components/Chrome";
 import "./globals.css";
 
 // Self-hosted at build time by next/font (no runtime request to Google); falls back to the system stack.
@@ -30,6 +30,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <AppProvider>
           <DemoBanner />
           <TopBar />
+          <RefusedBanner />
           <main className="main" id="main">{children}</main>
           <Toasts />
         </AppProvider>

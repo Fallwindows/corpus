@@ -1,0 +1,816 @@
+{
+  "_comment": "One example per card type (GET /v1/admin/decisions `cards[]`). Validated against interfaces.DecisionCard by tests/unit/test_decisions_contract.py. Gold comparison `between` is [gold, answer]: gold is side A.",
+  "cards": {
+    "disagreement": {
+      "card_ref": "c1a300000000000000000000000000000064",
+      "card_type": "disagreement",
+      "state": "open",
+      "project": {
+        "project_id": "00000000-0000-0000-0000-000000000001",
+        "name": "Pasture counts",
+        "schema_id": "bbox",
+        "schema_version": 1,
+        "classes": [
+          {
+            "id": "cow",
+            "label_en": "Cow",
+            "label_es": "Vaca",
+            "color": "#1f6feb"
+          },
+          {
+            "id": "calf",
+            "label_en": "Calf",
+            "label_es": "Becerro",
+            "color": "#e4572e"
+          }
+        ],
+        "instructions_md": "Draw one box around **each** animal. Calves are under a year.",
+        "multi_label": false,
+        "comparer": "bbox_iou"
+      },
+      "created_at": "2026-12-02T08:41:07Z",
+      "dispute_refs": [
+        "d1a300000000000000000000000000000064",
+        "d1a300000000000000000000000000000065"
+      ],
+      "asset": {
+        "asset_id": "00000000-0000-0000-0000-00000000000a",
+        "media_type": "image",
+        "width": 1280,
+        "height": 960,
+        "image_url": "https://media.example.test/work/000000000000000000000000000000000000000000000000000000000000000a.webp?X-Amz-Expires=900&X-Amz-Signature=...",
+        "image_expires_at": "2026-12-02T10:15:00Z"
+      },
+      "labels": [
+        {
+          "slot": "A",
+          "payload": {
+            "boxes": [
+              {
+                "x": 120,
+                "y": 80,
+                "w": 300,
+                "h": 260,
+                "cls": "cow"
+              },
+              {
+                "x": 500,
+                "y": 200,
+                "w": 180,
+                "h": 150,
+                "cls": "cow"
+              }
+            ]
+          },
+          "schema_id": "bbox",
+          "schema_version": 1,
+          "label_id": "00000000-0000-0000-0000-0000000000c8",
+          "task_ref": "t1a30000000000000000000000000000012c",
+          "dispute_ref": "d1a300000000000000000000000000000064",
+          "created_at": "2026-12-02T07:02:11Z",
+          "worker": {
+            "worker_id": "00000000-0000-0000-0000-000000000015",
+            "display_name": "Ana M.",
+            "status": "standard",
+            "flagged": false,
+            "agreement_rate": 0.92,
+            "checks_passed": 46,
+            "checks_failed": 4,
+            "open_disputes": 1,
+            "fails_this_week": 0
+          }
+        },
+        {
+          "slot": "B",
+          "payload": {
+            "boxes": [
+              {
+                "x": 125,
+                "y": 84,
+                "w": 296,
+                "h": 255,
+                "cls": "cow"
+              },
+              {
+                "x": 498,
+                "y": 205,
+                "w": 176,
+                "h": 148,
+                "cls": "calf"
+              }
+            ]
+          },
+          "schema_id": "bbox",
+          "schema_version": 1,
+          "label_id": "00000000-0000-0000-0000-0000000000c9",
+          "task_ref": "t1a30000000000000000000000000000012d",
+          "dispute_ref": "d1a300000000000000000000000000000065",
+          "created_at": "2026-12-02T07:40:52Z",
+          "worker": {
+            "worker_id": "00000000-0000-0000-0000-000000000016",
+            "display_name": "Luis R.",
+            "status": "standard",
+            "flagged": false,
+            "agreement_rate": 0.92,
+            "checks_passed": 46,
+            "checks_failed": 4,
+            "open_disputes": 1,
+            "fails_this_week": 1
+          }
+        }
+      ],
+      "comparison": {
+        "between": [
+          "A",
+          "B"
+        ],
+        "detail": {
+          "comparer": "bbox_iou",
+          "version": 2,
+          "kind": "boxes",
+          "score": 0.9341235707831346,
+          "agreed": false,
+          "threshold": 0.9,
+          "threshold_name": "iou_min",
+          "matched": [
+            {
+              "a": 0,
+              "b": 0,
+              "score": 0.9612804293655357,
+              "ok": true
+            }
+          ],
+          "class_mismatches": [
+            {
+              "a": 1,
+              "b": 1,
+              "a_cls": "cow",
+              "b_cls": "calf",
+              "score": 0.9069667122007333
+            }
+          ],
+          "unmatched_a": [],
+          "unmatched_b": [],
+          "tags": null
+        }
+      },
+      "score": 0.9341235707831346,
+      "review": null,
+      "suggestion": null,
+      "choices": [
+        {
+          "id": "a_right",
+          "key": "1",
+          "label": "A is right",
+          "requires_note": false
+        },
+        {
+          "id": "b_right",
+          "key": "2",
+          "label": "B is right",
+          "requires_note": false
+        },
+        {
+          "id": "both_fine",
+          "key": "3",
+          "label": "Both fine",
+          "requires_note": false
+        },
+        {
+          "id": "both_wrong",
+          "key": "4",
+          "label": "Both wrong",
+          "requires_note": true
+        }
+      ],
+      "class_pairs": [
+        "calf:cow"
+      ],
+      "audit": false,
+      "resolution": null
+    },
+    "review_reject": {
+      "card_ref": "c0c20000000000000000000000000000006e",
+      "card_type": "review_reject",
+      "state": "open",
+      "project": {
+        "project_id": "00000000-0000-0000-0000-000000000002",
+        "name": "Herd health tags",
+        "schema_id": "classify",
+        "schema_version": 2,
+        "classes": [
+          {
+            "id": "healthy",
+            "label_en": "Healthy",
+            "label_es": "Sano",
+            "color": "#2e9e5b"
+          },
+          {
+            "id": "lame",
+            "label_en": "Lame",
+            "label_es": "Cojo",
+            "color": "#d1495b"
+          },
+          {
+            "id": "thin",
+            "label_en": "Thin",
+            "label_es": "Flaco",
+            "color": "#edae49"
+          }
+        ],
+        "instructions_md": "Tag **every** condition you can see.",
+        "multi_label": true,
+        "comparer": "tags_jaccard"
+      },
+      "created_at": "2026-12-02T08:12:40Z",
+      "dispute_refs": [
+        "d0c20000000000000000000000000000006e"
+      ],
+      "asset": {
+        "asset_id": "00000000-0000-0000-0000-00000000000b",
+        "media_type": "image",
+        "width": 1024,
+        "height": 768,
+        "image_url": "https://media.example.test/work/000000000000000000000000000000000000000000000000000000000000000b.webp?X-Amz-Expires=900&X-Amz-Signature=...",
+        "image_expires_at": "2026-12-02T10:15:00Z"
+      },
+      "labels": [
+        {
+          "slot": "original",
+          "payload": {
+            "tags": [
+              "healthy",
+              "thin"
+            ]
+          },
+          "schema_id": "classify",
+          "schema_version": 2,
+          "label_id": "00000000-0000-0000-0000-0000000000d2",
+          "task_ref": "t0c200000000000000000000000000000136",
+          "dispute_ref": "d0c20000000000000000000000000000006e",
+          "created_at": "2026-12-02T06:30:00Z",
+          "worker": {
+            "worker_id": "00000000-0000-0000-0000-000000000017",
+            "display_name": "Marta P.",
+            "status": "standard",
+            "flagged": false,
+            "agreement_rate": 0.92,
+            "checks_passed": 46,
+            "checks_failed": 4,
+            "open_disputes": 1,
+            "fails_this_week": 0
+          }
+        }
+      ],
+      "comparison": null,
+      "score": null,
+      "review": {
+        "review_id": "00000000-0000-0000-0000-000000000190",
+        "reviewer": {
+          "worker_id": "00000000-0000-0000-0000-00000000001f",
+          "display_name": "Reviewer Kim",
+          "calls": 212,
+          "upheld": 205,
+          "overturned": 7,
+          "upheld_rate": 0.967,
+          "last100_calls": 100,
+          "last100_upheld_rate": 0.96,
+          "below_threshold": false
+        },
+        "decision": "reject",
+        "outcome": null,
+        "reason": "wrong_class: thin and healthy cannot both apply",
+        "correction_id": null,
+        "is_recheck": false,
+        "created_at": "2026-12-02T08:12:39Z"
+      },
+      "suggestion": {
+        "choice": "uphold",
+        "reason": "Reviewer upheld 97% of the time (212 calls)"
+      },
+      "choices": [
+        {
+          "id": "uphold",
+          "key": "R",
+          "label": "Uphold reviewer",
+          "requires_note": false
+        },
+        {
+          "id": "overturn",
+          "key": "A",
+          "label": "Overturn",
+          "requires_note": false
+        }
+      ],
+      "class_pairs": [],
+      "audit": false,
+      "resolution": null
+    },
+    "major_fix": {
+      "card_ref": "c2f000000000000000000000000000000078",
+      "card_type": "major_fix",
+      "state": "open",
+      "project": {
+        "project_id": "00000000-0000-0000-0000-000000000001",
+        "name": "Pasture counts",
+        "schema_id": "bbox",
+        "schema_version": 1,
+        "classes": [
+          {
+            "id": "cow",
+            "label_en": "Cow",
+            "label_es": "Vaca",
+            "color": "#1f6feb"
+          },
+          {
+            "id": "calf",
+            "label_en": "Calf",
+            "label_es": "Becerro",
+            "color": "#e4572e"
+          }
+        ],
+        "instructions_md": "Draw one box around **each** animal. Calves are under a year.",
+        "multi_label": false,
+        "comparer": "bbox_iou"
+      },
+      "created_at": "2026-12-02T09:03:15Z",
+      "dispute_refs": [
+        "d2f000000000000000000000000000000078"
+      ],
+      "asset": {
+        "asset_id": "00000000-0000-0000-0000-00000000000c",
+        "media_type": "image",
+        "width": 1280,
+        "height": 960,
+        "image_url": "https://media.example.test/work/000000000000000000000000000000000000000000000000000000000000000c.webp?X-Amz-Expires=900&X-Amz-Signature=...",
+        "image_expires_at": "2026-12-02T10:15:00Z"
+      },
+      "labels": [
+        {
+          "slot": "original",
+          "payload": {
+            "boxes": [
+              {
+                "x": 100,
+                "y": 100,
+                "w": 200,
+                "h": 200,
+                "cls": "cow"
+              },
+              {
+                "x": 400,
+                "y": 120,
+                "w": 150,
+                "h": 150,
+                "cls": "cow"
+              }
+            ]
+          },
+          "schema_id": "bbox",
+          "schema_version": 1,
+          "label_id": "00000000-0000-0000-0000-0000000000dc",
+          "task_ref": "t2f000000000000000000000000000000140",
+          "dispute_ref": "d2f000000000000000000000000000000078",
+          "created_at": "2026-12-02T06:10:00Z",
+          "worker": {
+            "worker_id": "00000000-0000-0000-0000-000000000018",
+            "display_name": "Pedro G.",
+            "status": "probation",
+            "flagged": true,
+            "agreement_rate": 0.78,
+            "checks_passed": 46,
+            "checks_failed": 4,
+            "open_disputes": 3,
+            "fails_this_week": 2
+          }
+        },
+        {
+          "slot": "correction",
+          "payload": {
+            "boxes": [
+              {
+                "x": 100,
+                "y": 100,
+                "w": 200,
+                "h": 200,
+                "cls": "cow"
+              },
+              {
+                "x": 400,
+                "y": 120,
+                "w": 150,
+                "h": 150,
+                "cls": "calf"
+              },
+              {
+                "x": 640,
+                "y": 300,
+                "w": 120,
+                "h": 110,
+                "cls": "calf"
+              }
+            ]
+          },
+          "schema_id": "bbox",
+          "schema_version": 1,
+          "label_id": null,
+          "created_at": "2026-12-02T09:03:14Z",
+          "reviewer": {
+            "worker_id": "00000000-0000-0000-0000-000000000020",
+            "display_name": "Reviewer Sol",
+            "calls": 64,
+            "upheld": 52,
+            "overturned": 12,
+            "upheld_rate": 0.8125,
+            "last100_calls": 64,
+            "last100_upheld_rate": 0.8125,
+            "below_threshold": true
+          }
+        }
+      ],
+      "comparison": {
+        "between": [
+          "original",
+          "correction"
+        ],
+        "detail": {
+          "comparer": "bbox_iou",
+          "version": 2,
+          "kind": "boxes",
+          "score": 0.6666666666666666,
+          "agreed": false,
+          "threshold": 0.9,
+          "threshold_name": "iou_min",
+          "matched": [
+            {
+              "a": 0,
+              "b": 0,
+              "score": 1.0,
+              "ok": true
+            }
+          ],
+          "class_mismatches": [
+            {
+              "a": 1,
+              "b": 1,
+              "a_cls": "cow",
+              "b_cls": "calf",
+              "score": 1.0
+            }
+          ],
+          "unmatched_a": [],
+          "unmatched_b": [
+            2
+          ],
+          "tags": null
+        }
+      },
+      "score": 0.6666666666666666,
+      "review": {
+        "review_id": "00000000-0000-0000-0000-000000000191",
+        "reviewer": {
+          "worker_id": "00000000-0000-0000-0000-000000000020",
+          "display_name": "Reviewer Sol",
+          "calls": 64,
+          "upheld": 52,
+          "overturned": 12,
+          "upheld_rate": 0.8125,
+          "last100_calls": 64,
+          "last100_upheld_rate": 0.8125,
+          "below_threshold": true
+        },
+        "decision": "fix",
+        "outcome": "reject",
+        "reason": "missed_object, wrong_class",
+        "correction_id": "00000000-0000-0000-0000-0000000001f4",
+        "is_recheck": false,
+        "created_at": "2026-12-02T09:03:14Z"
+      },
+      "suggestion": null,
+      "choices": [
+        {
+          "id": "use_correction",
+          "key": "C",
+          "label": "Use correction",
+          "requires_note": false
+        },
+        {
+          "id": "keep_original",
+          "key": "A",
+          "label": "Keep original",
+          "requires_note": false
+        },
+        {
+          "id": "both_wrong",
+          "key": "R",
+          "label": "Both wrong",
+          "requires_note": true
+        }
+      ],
+      "class_pairs": [
+        "calf:cow"
+      ],
+      "audit": false,
+      "resolution": null
+    },
+    "recheck_fail": {
+      "card_ref": "c07b00000000000000000000000000000082",
+      "card_type": "recheck_fail",
+      "state": "open",
+      "project": {
+        "project_id": "00000000-0000-0000-0000-000000000001",
+        "name": "Pasture counts",
+        "schema_id": "bbox",
+        "schema_version": 1,
+        "classes": [
+          {
+            "id": "cow",
+            "label_en": "Cow",
+            "label_es": "Vaca",
+            "color": "#1f6feb"
+          },
+          {
+            "id": "calf",
+            "label_en": "Calf",
+            "label_es": "Becerro",
+            "color": "#e4572e"
+          }
+        ],
+        "instructions_md": "Draw one box around **each** animal. Calves are under a year.",
+        "multi_label": false,
+        "comparer": "bbox_iou"
+      },
+      "created_at": "2026-12-02T09:20:00Z",
+      "dispute_refs": [
+        "d07b00000000000000000000000000000082"
+      ],
+      "asset": {
+        "asset_id": "00000000-0000-0000-0000-00000000000d",
+        "media_type": "image",
+        "width": 1280,
+        "height": 960,
+        "image_url": "https://media.example.test/work/000000000000000000000000000000000000000000000000000000000000000d.webp?X-Amz-Expires=900&X-Amz-Signature=...",
+        "image_expires_at": "2026-12-02T10:15:00Z"
+      },
+      "labels": [
+        {
+          "slot": "original",
+          "payload": {
+            "boxes": [
+              {
+                "x": 50,
+                "y": 60,
+                "w": 100,
+                "h": 90,
+                "cls": "cow"
+              }
+            ]
+          },
+          "schema_id": "bbox",
+          "schema_version": 1,
+          "label_id": "00000000-0000-0000-0000-0000000000e6",
+          "task_ref": "t07b0000000000000000000000000000014a",
+          "dispute_ref": "d07b00000000000000000000000000000082",
+          "created_at": "2026-11-30T14:00:00Z",
+          "worker": {
+            "worker_id": "00000000-0000-0000-0000-000000000019",
+            "display_name": "Rosa T.",
+            "status": "cut_off",
+            "flagged": true,
+            "agreement_rate": 0.55,
+            "checks_passed": 46,
+            "checks_failed": 4,
+            "open_disputes": 9,
+            "fails_this_week": 5
+          }
+        }
+      ],
+      "comparison": null,
+      "score": null,
+      "review": {
+        "review_id": "00000000-0000-0000-0000-000000000192",
+        "reviewer": {
+          "worker_id": "00000000-0000-0000-0000-000000000021",
+          "display_name": "Reviewer Ines",
+          "calls": 140,
+          "upheld": 121,
+          "overturned": 19,
+          "upheld_rate": 0.8643,
+          "last100_calls": 100,
+          "last100_upheld_rate": 0.88,
+          "below_threshold": false
+        },
+        "decision": "reject",
+        "outcome": null,
+        "reason": "box_too_loose",
+        "correction_id": null,
+        "is_recheck": true,
+        "created_at": "2026-12-02T09:19:59Z"
+      },
+      "suggestion": null,
+      "choices": [
+        {
+          "id": "uphold",
+          "key": "R",
+          "label": "Uphold",
+          "requires_note": false
+        },
+        {
+          "id": "overturn",
+          "key": "A",
+          "label": "Overturn",
+          "requires_note": false
+        }
+      ],
+      "class_pairs": [],
+      "audit": false,
+      "resolution": null
+    },
+    "gold_fail": {
+      "card_ref": "c3d90000000000000000000000000000008c",
+      "card_type": "gold_fail",
+      "state": "open",
+      "project": {
+        "project_id": "00000000-0000-0000-0000-000000000001",
+        "name": "Pasture counts",
+        "schema_id": "bbox",
+        "schema_version": 1,
+        "classes": [
+          {
+            "id": "cow",
+            "label_en": "Cow",
+            "label_es": "Vaca",
+            "color": "#1f6feb"
+          },
+          {
+            "id": "calf",
+            "label_en": "Calf",
+            "label_es": "Becerro",
+            "color": "#e4572e"
+          }
+        ],
+        "instructions_md": "Draw one box around **each** animal. Calves are under a year.",
+        "multi_label": false,
+        "comparer": "bbox_iou"
+      },
+      "created_at": "2026-12-02T09:30:00Z",
+      "dispute_refs": [
+        "d3d90000000000000000000000000000008c"
+      ],
+      "asset": {
+        "asset_id": "00000000-0000-0000-0000-00000000000e",
+        "media_type": "image",
+        "width": 1280,
+        "height": 960,
+        "image_url": "https://media.example.test/work/000000000000000000000000000000000000000000000000000000000000000e.webp?X-Amz-Expires=900&X-Amz-Signature=...",
+        "image_expires_at": "2026-12-02T10:15:00Z"
+      },
+      "labels": [
+        {
+          "slot": "answer",
+          "payload": {
+            "boxes": [
+              {
+                "x": 215,
+                "y": 160,
+                "w": 240,
+                "h": 210,
+                "cls": "cow"
+              }
+            ]
+          },
+          "schema_id": "bbox",
+          "schema_version": 1,
+          "label_id": "00000000-0000-0000-0000-0000000000f0",
+          "task_ref": "t3d900000000000000000000000000000154",
+          "dispute_ref": "d3d90000000000000000000000000000008c",
+          "created_at": "2026-12-02T09:29:50Z",
+          "worker": {
+            "worker_id": "00000000-0000-0000-0000-00000000001a",
+            "display_name": "Diego C.",
+            "status": "trial",
+            "flagged": false,
+            "agreement_rate": null,
+            "checks_passed": 46,
+            "checks_failed": 4,
+            "open_disputes": 1,
+            "fails_this_week": 0
+          }
+        },
+        {
+          "slot": "gold",
+          "payload": {
+            "boxes": [
+              {
+                "x": 200,
+                "y": 150,
+                "w": 260,
+                "h": 220,
+                "cls": "cow"
+              }
+            ]
+          },
+          "schema_id": "bbox",
+          "schema_version": 1
+        }
+      ],
+      "comparison": {
+        "between": [
+          "gold",
+          "answer"
+        ],
+        "detail": {
+          "comparer": "bbox_iou",
+          "version": 2,
+          "kind": "boxes",
+          "score": 0.8811188811188811,
+          "agreed": false,
+          "threshold": 0.9,
+          "threshold_name": "iou_min",
+          "matched": [
+            {
+              "a": 0,
+              "b": 0,
+              "score": 0.8811188811188811,
+              "ok": false
+            }
+          ],
+          "class_mismatches": [],
+          "unmatched_a": [],
+          "unmatched_b": [],
+          "tags": null
+        }
+      },
+      "score": 0.8811188811188811,
+      "review": null,
+      "suggestion": {
+        "choice": "pass_them",
+        "reason": "Near miss: 0.88 against 0.90"
+      },
+      "choices": [
+        {
+          "id": "fail_stands",
+          "key": "R",
+          "label": "Fail stands",
+          "requires_note": false
+        },
+        {
+          "id": "pass_them",
+          "key": "A",
+          "label": "Pass them",
+          "requires_note": false
+        },
+        {
+          "id": "gold_wrong",
+          "key": "G",
+          "label": "Gold answer is wrong",
+          "requires_note": true
+        }
+      ],
+      "class_pairs": [],
+      "audit": false,
+      "resolution": null
+    }
+  },
+  "resolve_request": {
+    "choice": "uphold",
+    "reasons": [
+      "wrong_class"
+    ],
+    "note": null,
+    "decision_ms": 2300,
+    "mode": "rapid",
+    "suggestion_shown": "uphold",
+    "suggestion_accepted": true
+  },
+  "resolve_result": {
+    "card_ref": "c0c20000000000000000000000000000006e",
+    "choice": "uphold",
+    "results": [
+      {
+        "dispute_ref": "d0c20000000000000000000000000000006e",
+        "task_ref": "t0c200000000000000000000000000000136",
+        "task_state": "rejected"
+      }
+    ],
+    "audit_recorded": false
+  },
+  "bulk_request": {
+    "filter": {
+      "kind": "review_reject",
+      "project_id": "00000000-0000-0000-0000-000000000002",
+      "labeler_id": "00000000-0000-0000-0000-000000000017"
+    },
+    "choice": "uphold",
+    "note": "Labeler X marked every tag wrong this week.",
+    "expected_count": 14
+  },
+  "hold_result": {
+    "card_ref": "c0c20000000000000000000000000000006e",
+    "held": true,
+    "held_by": "00000000-0000-0000-0000-000000000384",
+    "ttl_s": 60,
+    "best_effort": true,
+    "skipped": false
+  }
+}

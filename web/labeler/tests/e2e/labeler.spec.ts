@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { drawBox, FAKE_API, resetApi, signIn, W } from "./helpers";
+import { drawBox, FAKE_API, resetApi, signIn, W, skipTask } from "./helpers";
 
 interface Sub { op: string; worker_id: string; key: string; task_ref: string; replayed: boolean; payload?: { boxes: Record<string, unknown>[] } }
 
@@ -33,11 +33,17 @@ test("sign in, claim, draw a box, submit", async ({ page }) => {
   await expect(page.getByTestId("bbox-canvas")).toBeVisible();
   await expect(page.getByTestId("lease-timer")).toBeVisible();
 
-  await page.getByTestId("class-horse").click();
+  // Class chips come from the lease (demo project: Cow, Calf), not a hard-coded list.
+  if (process.env.DEMO_E2E_USER) {
+    await expect(page.getByTestId("class-chips").getByRole("radio")).toHaveText([/Cow/, /Calf/]);
+    await expect(page.getByTestId("class-horse")).toHaveCount(0);
+  }
+  await page.getByTestId("class-calf").click();
   await drawBox(page, [0.2, 0.3], [0.6, 0.8]);
   await expect(page.getByTestId("box")).toHaveCount(1);
   await page.getByTestId("submit").click();
-  await expect(page.getByText("Submitted. Thank you!")).toBeVisible();
+  await expect(page.getByTestId("submit-result")).toHaveAttribute("data-state", "sent");
+  await expect(page.getByTestId("submit-result")).toContainText("Sent");
   await expect(page.getByTestId("bbox-canvas")).toBeVisible(); // next task claimed
 
   const subs = await submissions(page);
@@ -46,7 +52,7 @@ test("sign in, claim, draw a box, submit", async ({ page }) => {
   expect(subs[0].key).toBe(sent[0].key);
   const [b] = subs[0].payload!.boxes;
   expect(Object.keys(b).sort()).toEqual(["cls", "h", "w", "x", "y"]);
-  expect(b.cls).toBe("horse");
+  expect(b.cls).toBe("calf");
   expect(b.w as number).toBeGreaterThan(100); // source-pixel coordinates, not CSS pixels
 });
 
@@ -97,7 +103,7 @@ test("503 + Retry-After is retried inline with the same key", async ({ page }) =
   await drawBox(page, [0.3, 0.3], [0.7, 0.7]);
   await page.request.post(`${FAKE_API}/dev/fail-next?op=submit&n=1`);
   await page.getByTestId("submit").click();
-  await expect(page.getByText("Submitted. Thank you!")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("submit-result")).toHaveAttribute("data-state", "sent", { timeout: 15_000 });
   expect(sent).toHaveLength(2);
   expect(sent[0].key).toBe(sent[1].key);
   expect(await submissions(page)).toHaveLength(1);
@@ -117,7 +123,8 @@ test("409 lease lost shows a message and claims the next task", async ({ page })
   await page.reload();
   await drawBox(page, [0.3, 0.3], [0.7, 0.7]);
   await page.getByTestId("submit").click();
-  await expect(page.getByTestId("notice")).toContainText("no longer yours");
+  await expect(page.getByTestId("submit-result")).toHaveAttribute("data-state", "rejected");
+  await expect(page.getByTestId("submit-result")).toContainText("no longer yours");
   await expect(page.getByTestId("bbox-canvas")).toBeVisible();
 });
 
@@ -130,17 +137,19 @@ test("trial worker sees progress; reviewer approves and rejects with a reason", 
   await expect(page.getByTestId("review-task")).toBeVisible();
   await expect(page.getByTestId("box")).toHaveCount(2);
   await page.getByTestId("reject").click();
-  await expect(page.getByText("Please give a reason for rejecting.")).toBeVisible();
-  await page.getByTestId("reason").fill("Box 2 is a cow, not a calf");
-  await page.getByTestId("reject").click();
-  await expect(page.getByText("Submitted. Thank you!")).toBeVisible();
+  await page.getByTestId("reject-confirm").click();
+  await expect(page.getByTestId("reject-error")).toHaveText("Pick a reason.");
+  await page.getByTestId("chip-wrong_class").click();
+  await page.getByTestId("reject-note").fill("Box 2 is a cow, not a calf");
+  await page.getByTestId("reject-confirm").click();
+  await expect(page.getByTestId("submit-result")).toHaveAttribute("data-state", "sent");
   await expect(page.getByTestId("review-task")).toBeVisible();
   await page.getByTestId("approve").click();
   await expect.poll(async () => (await submissions(page)).length).toBe(2);
   const subs = await submissions(page);
   expect(subs.map((s) => s.op)).toEqual(["decide", "decide"]);
   expect(subs.map((s) => (s as unknown as { decision: string }).decision)).toEqual(["reject", "approve"]);
-  expect((subs[0] as unknown as { reason: string }).reason).toBe("Box 2 is a cow, not a calf");
+  expect((subs[0] as unknown as { reason: string }).reason).toBe("wrong_class: Box 2 is a cow, not a calf");
   expect(new Set(subs.map((s) => s.key)).size).toBe(2); // one key per action
 });
 
@@ -150,8 +159,8 @@ test("Spanish toggle and keyboard shortcuts", async ({ page }) => {
   await expect(page.getByTestId("start-labeling")).toHaveText("Empezar a etiquetar");
   await page.getByTestId("start-labeling").click();
   await drawBox(page, [0.2, 0.2], [0.5, 0.5]);
-  await page.keyboard.press("3"); // class 3 = horse, applied to the selected box
-  await expect(page.getByText("Cuadro 1 · Caballo")).toBeVisible();
+  await page.keyboard.press("2"); // class 2 of the project = calf (Becerro), applied to the selected box
+  await expect(page.getByText("Cuadro 1 · Becerro")).toBeVisible();
   await page.keyboard.press("Delete");
   await expect(page.getByTestId("box")).toHaveCount(0);
   await page.keyboard.press("Control+z");
@@ -228,7 +237,7 @@ test("video tasks show a protected player and a note; only skipping is offered",
   // Skip forward until the playable video task comes up (released tasks go to the back of the queue).
   await expect(async () => {
     if (!(await v.count())) {
-      await page.getByTestId("skip").click({ timeout: 2_000 });
+      await skipTask(page);
     }
     await expect(v).toBeVisible({ timeout: 1_500 });
   }).toPass({ timeout: 30_000 });
@@ -243,7 +252,7 @@ test("app shell reopens offline after the first visit (service worker)", async (
   await signIn(page, W.standard);
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   await expect.poll(() => page.evaluate(async () => {
-    const c = await caches.open("corpus-shell-v2");
+    const c = await caches.open("corpus-shell-v3");
     return (await c.keys()).filter((r) => r.url.includes("/_next/static/")).length;
   })).toBeGreaterThan(3);
   await context.setOffline(true);

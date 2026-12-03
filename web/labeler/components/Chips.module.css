@@ -1,0 +1,19 @@
+.row { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.chip {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 18px 0 12px;
+  border: 1px solid var(--border-strong); border-radius: 999px; background: var(--white); color: var(--ink);
+  font: inherit; font-size: 1rem; font-weight: 500; cursor: pointer; text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+.chip:hover { border-color: var(--blue); }
+.mark {
+  display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none;
+  border-radius: 999px; border: 2px solid var(--border-strong); background: var(--white); color: var(--white);
+}
+.on { border-color: var(--blue); background: var(--tint); color: #1E2F86; box-shadow: inset 0 0 0 2px var(--blue); font-weight: 650; }
+.on .mark { background: var(--blue); border-color: var(--blue); }
+.stack .chip { width: 100%; }
+.stack { flex-direction: column; flex-wrap: nowrap; }
+.label { margin: 0 0 6px; font-weight: 650; font-size: .95rem; }
+.note { width: 100%; min-height: 52px; padding: 0 14px; font: inherit; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--white); color: var(--ink); }
+.err { color: var(--danger); font-weight: 600; margin: 6px 0 0; }

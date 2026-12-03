@@ -159,7 +159,9 @@ async def test_claim_presigns_s3_keys(client, svc):
     a = r.json()["asset"]
     for u, key in ((a["thumb_url"], "thumbs/abc.jpg"), (a["media_url"], "orig/abc")):
         assert u.startswith("http://127.0.0.1:16566/t-media/" + key)
-        assert "X-Amz-Expires=300" in u and "X-Amz-Signature=" in u
+        # decisions.md #50: the link outlives the (10-minute) lease, not the old fixed 5 minutes
+        exp = int(u.split("X-Amz-Expires=")[1].split("&")[0])
+        assert 600 <= exp <= 700 and "X-Amz-Signature=" in u
 
 
 def test_presign_leaves_urls_alone(svc):
@@ -226,7 +228,7 @@ async def test_submit_error_codes(client, svc):
     assert r.status_code == 409 and err(r) == "LEASE_MISMATCH"
     # expired
     from datetime import datetime, timedelta, timezone
-    svc.engine.leased[lease.task_ref][1].expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    svc.engine.leased[lease.task_ref][1].expires_at = datetime.now(timezone.utc) - timedelta(minutes=31)
     r = await client.post(url, json=submit_body(lease), headers=H("d"))
     assert r.status_code == 409 and err(r) == "LEASE_EXPIRED"
     # unknown + malformed ref

@@ -31,6 +31,8 @@ TABLES: list[tuple[str, tuple[str, ...]]] = [
     ("leases", ("task_id", "lease_version")),
     ("label_versions", ("label_id",)),
     ("reviews", ("review_id",)),
+    ("label_corrections", ("correction_id",)),
+    ("task_skips", ("skip_id",)),
     ("consensus_pairs", ("pair_id",)),
     ("disputes", ("dispute_id",)),
     ("work_ledger", ("entry_id",)),

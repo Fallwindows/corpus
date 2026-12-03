@@ -18,6 +18,15 @@ paths:
       summary: Lease the next task for this worker (labeler or reviewer role)
       parameters: [{$ref: "#/components/parameters/WorkerId"}]
       requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/ClaimRequest"}}}}
+      description: >
+        The lease carries `project` (ProjectBrief: name, classes with EN/ES labels and colors,
+        instructions_md, multi_label, config_version, class_examples as presigned URLs, fix_allowed)
+        and, for review/recheck tasks, `label_under_review` as a JSON object. Every presigned media
+        URL in the lease stays valid at least until the lease expires (decisions.md #46, #50).
+        `asset.work_url` is the 1280 px WebP work image (the original for assets ingested before
+        it existed); boxes stay in original-image pixels (asset.width/height) (decisions.md #55).
+        A draft project hands out no work and an archived one no labeling or gold work: 204
+        (review and recheck tasks of an archived project are still handed out; decisions.md #51).
       responses:
         "200": {description: leased, content: {application/json: {schema: {$ref: "#/components/schemas/Lease"}}}}
         "204": {description: no task available}
@@ -27,6 +36,15 @@ paths:
   /v1/tasks/{task_ref}/submit:
     post:
       summary: Submit a label for a leased label / double_label / gold task
+      description: >
+        LATE SUBMIT (decisions.md #72): a lease that expired but was not taken by anyone else still
+        counts. Accepted when the task is `queued` (or `leased` to this worker and not yet swept),
+        `lease_version` still equals the presented token, the last lease row belongs to this worker,
+        the lease expired at most 30 minutes ago, and the worker did not skip the task. The server
+        re-leases and submits in one transaction (lease_version + 1; the label keeps the presented
+        token); the result has `late: true`. A task someone else claimed meanwhile is 409
+        LEASE_MISMATCH; older than 30 minutes is 409 LEASE_EXPIRED. Offline work can therefore be
+        sent when the phone comes back online.
       parameters: [{$ref: "#/components/parameters/WorkerId"}, {$ref: "#/components/parameters/IdemKey"}, {$ref: "#/components/parameters/TaskRef"}]
       requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/SubmitRequest"}}}}
       responses:
@@ -34,50 +52,478 @@ paths:
         "403": {description: WORKER_NOT_ALLOWED}
         "404": {description: NOT_FOUND}
         "409": {description: "LEASE_EXPIRED | LEASE_MISMATCH | INVALID_STATE | IDEMPOTENCY_CONFLICT"}
-        "422": {description: INVALID_PAYLOAD}
+        "422": {description: "INVALID_PAYLOAD (schema, or a class that is not one of the project's classes; decisions.md #48)"}
         "503": {description: "UNAVAILABLE (shard down; safe to retry with same key)"}
 
   /v1/reviews/{task_ref}/decide:
     post:
-      summary: Record a reviewer decision on a leased review / recheck task
+      summary: Record a reviewer decision (approve | reject | fix) on a leased review / recheck task
+      description: >
+        `fix` needs `corrected_payload` (validated like a submit: schema + project classes). It is
+        scored with the project comparer against the label: agreed = minor (approve path: labeler
+        passes and is paid, the export uses the correction), else major (reject path: a
+        review_rejected / recheck_failed dispute carrying the correction). The result carries
+        `correction_id`, `severity` and `score`. `fix` is refused (422) on single-choice
+        classification (lease.project.fix_allowed false); there a `reject` names the correct class
+        in `corrected_payload` (required when the project defines classes; 422 when it is the
+        label's own class). `approve` never takes a corrected_payload (decisions.md #47, #52).
       parameters: [{$ref: "#/components/parameters/WorkerId"}, {$ref: "#/components/parameters/IdemKey"}, {$ref: "#/components/parameters/TaskRef"}]
       requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/ReviewRequest"}}}}
       responses:
         "200": {description: recorded, content: {application/json: {schema: {$ref: "#/components/schemas/ReviewResult"}}}}
         "403": {description: WORKER_NOT_ALLOWED}
         "409": {description: "LEASE_EXPIRED | LEASE_MISMATCH | INVALID_STATE | IDEMPOTENCY_CONFLICT"}
+        "422": {description: "INVALID_PAYLOAD (corrected_payload missing / invalid / not allowed)"}
+
+  /v1/reviews/{task_ref}/preview-fix:
+    post:
+      summary: "Score a correction without recording it: {severity: minor|major, score} (read-only, no Idempotency-Key)"
+      description: >
+        Same lease checks and the same scoring function as decide(fix), so the reviewer's live
+        minor/major badge always agrees with what decide will do (decisions.md #52).
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {$ref: "#/components/parameters/TaskRef"}]
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/PreviewFixRequest"}}}}
+      responses:
+        "200": {description: scored, content: {application/json: {schema: {$ref: "#/components/schemas/PreviewFixResult"}}}}
+        "403": {description: WORKER_NOT_ALLOWED}
+        "404": {description: NOT_FOUND}
+        "409": {description: "LEASE_EXPIRED | LEASE_MISMATCH | INVALID_STATE"}
+        "422": {description: "INVALID_PAYLOAD (invalid correction, or no fix on this project)"}
 
   /v1/tasks/{task_ref}/release:
     post:
-      summary: Give a lease back early (task returns to queued)
+      summary: Give a lease back early (task returns to queued); with skip, also never see this task again
+      description: >
+        Body `ReleaseRequest`: `{lease_token, skip?: bool, reason?: cant_see|not_sure|image_broken|other}`.
+        `skip: true` adds the worker to the task's `excluded_workers` in the same transaction (so it
+        is never handed to them again), emits LeaseExpired as a plain release does plus TaskSkipped,
+        and records the reason. Three `image_broken` skips (different workers) on one asset flag the
+        asset `broken_flagged` for the admin (event AssetBrokenFlagged; the asset keeps being handed
+        out). Gold (trial) tasks cannot be skipped: 409 INVALID_STATE. Without skip nothing changes
+        from before (decisions.md #74).
       parameters: [{$ref: "#/components/parameters/WorkerId"}, {$ref: "#/components/parameters/IdemKey"}, {$ref: "#/components/parameters/TaskRef"}]
-      requestBody: {content: {application/json: {schema: {type: object, properties: {lease_token: {type: integer}}, required: [lease_token]}}}}
-      responses: {"200": {description: released}, "409": {description: LEASE_MISMATCH}}
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/ReleaseRequest"}}}}
+      responses: {"200": {description: "released: {task_ref, released: true}, plus skipped: true when skip was sent"}, "409": {description: "LEASE_MISMATCH | INVALID_STATE | IDEMPOTENCY_CONFLICT"}, "422": {description: "INVALID_PAYLOAD (unknown reason)"}}
 
   /v1/workers/me:
     get:
-      summary: Current ladder status for the calling worker
+      summary: Current ladder status for the calling worker, plus what the labeler header shows
+      description: >
+        `trial_size` (with `?project_id=`: that project's), and `labels_today` / `approved_today` /
+        `corrected_today` counted for the current day in the worker's own time zone
+        (`workers.timezone`, UTC when unset; `today` is that local date). `approved_today` counts
+        today's labels whose last known outcome is approved (read model, includes labels approved at
+        submit); `corrected_today` those a reviewer or an admin corrected. `feedback_unseen` /
+        `corrections_unseen` drive the "N of your labels were corrected" card (decisions.md #75, #76).
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {name: project_id, in: query, schema: {type: string, format: uuid}}]
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/WorkerMe"}}}}, "404": {description: "NOT_FOUND (unknown worker, or unknown project_id)"}}
+
+  /v1/workers/me/timezone:
+    post:
+      summary: Set the worker's IANA time zone, once (from the browser at first sign-in)
+      description: >
+        `{tz: "America/Bogota"}`, validated against the IANA database (422 otherwise). Set once:
+        the same value again is a no-op 200; a different value after it is set is 409 INVALID_STATE.
+        No Idempotency-Key needed (naturally idempotent).
       parameters: [{$ref: "#/components/parameters/WorkerId"}]
-      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/WorkerStatus"}}}}}
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/TimezoneRequest"}}}}
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/TimezoneResult"}}}}, "409": {description: INVALID_STATE}, "422": {description: INVALID_PAYLOAD}}
+
+  /v1/workers/me/feedback:
+    get:
+      summary: "The caller's feedback list, newest update first (keyset)"
+      description: >
+        One row per task (decisions.md #75): `source` review | correction | admin | gold,
+        `outcome` approved | corrected | rejected | pending | passed | failed. Filled by the ladder
+        consumer from ReviewRecorded, LabelCorrected, DisputeResolved and GoldScored. NEVER carries the
+        reviewer's id; trial workers see pass or fail per gold item (`source: gold`,
+        `has_detail: false`) and never the gold answer. `seen` / `unseen` / `corrections_unseen`
+        compare with the last POST .../feedback/seen.
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {name: limit, in: query, schema: {type: integer, default: 20, minimum: 1, maximum: 100}}, {name: cursor, in: query, schema: {type: string}}]
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/FeedbackPage"}}}}, "422": {description: "INVALID_PAYLOAD (bad cursor)"}}
+
+  /v1/workers/me/feedback/seen:
+    post:
+      summary: Mark feedback up to `up_to` (default now) as seen
+      parameters: [{$ref: "#/components/parameters/WorkerId"}]
+      requestBody: {required: false, content: {application/json: {schema: {$ref: "#/components/schemas/FeedbackSeenRequest"}}}}
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/FeedbackSeenResult"}}}}}
+
+  /v1/workers/me/feedback/{task_ref}:
+    get:
+      summary: "Before / after view of one label: original, corrected, the reviewer's reason chips and note, outcome, project brief"
+      description: >
+        One single-shard read. The caller must be the labeler of the task (404 otherwise, so the
+        existence of other workers' tasks does not leak). `corrected` is the reviewer's correction
+        (minor or major) when there is one; `reason` the reviewer's chips and note without who wrote
+        it; `admin_note` the admin's resolution note when an admin decided. Presigned media like a
+        lease (15 min). Gold (trial) tasks: 404, never the gold answer.
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {$ref: "#/components/parameters/TaskRef"}]
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/FeedbackDetail"}}}}, "404": {description: NOT_FOUND}}
+
+  /v1/workers/me/reviewer-calls:
+    get:
+      summary: "Reviewers only: 'Calls changed by an admin' with the admin's note, and the reviewer's own upheld rate"
+      description: >
+        The reviewer's own graded calls that an admin overturned (reject or major fix that the admin
+        did not uphold), newest first, plus `summary` (all-time and last-100 upheld rate; flagged
+        below 85 % over at least 20 calls). 403 WORKER_NOT_ALLOWED for a worker who is not a reviewer
+        and has no graded calls. Never shows the labeler (decisions.md #78).
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {name: limit, in: query, schema: {type: integer, default: 20, minimum: 1, maximum: 100}}, {name: cursor, in: query, schema: {type: string}}]
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/ReviewerCalls"}}}}, "403": {description: WORKER_NOT_ALLOWED}}
 
   /v1/admin/disputes:
     get:
-      summary: List open disputes (from the OpenSearch read model; eventually consistent)
-      parameters: [{name: limit, in: query, schema: {type: integer, default: 50}}, {name: kind, in: query, schema: {type: string}}]
-      responses: {"200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/DisputeView"}}}}}}
+      summary: "List disputes: open (default, a plain array) or resolved (a keyset page)"
+      description: >
+        `state=open` (default) returns the array it always did (oldest first); every row now also
+        carries `card_ref` and `project_id` so the list can link to Rapid Resolve. `state=resolved`
+        returns a page `{items, next_cursor}`, NEWEST resolved first, keyset on
+        (resolved_at, dispute_id) over a partial index, merged across shards; pass `next_cursor`
+        back as `cursor` for the next page (opaque; null on the last page). Resolved rows carry
+        resolution, resolved_by, resolved_at, resolution_note, choice, mode (decisions.md #57, #66).
+      parameters:
+        - {name: state, in: query, schema: {type: string, enum: [open, resolved], default: open}}
+        - {name: limit, in: query, schema: {type: integer, default: 50, minimum: 1, maximum: 1000}}
+        - {name: kind, in: query, schema: {type: string, enum: [consensus_disagreement, review_rejected, recheck_failed, gold_failed]}}
+        - {name: cursor, in: query, description: "resolved only", schema: {type: string}}
+      responses:
+        "200":
+          description: "open: array of DisputeView; resolved: DisputePage"
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {type: array, items: {$ref: "#/components/schemas/DisputeView"}}
+                  - {$ref: "#/components/schemas/DisputePage"}
+        "422": {description: "INVALID_PAYLOAD (bad cursor, cursor with state=open)"}
+
+  /v1/admin/disputes/{dispute_ref}:
+    get:
+      summary: "One dispute with everything the detail page shows (single shard)"
+      description: >
+        `{dispute, card}`: the DisputeView plus the same DecisionCard Rapid Resolve shows (presigned
+        image, every label, review decision and reason, per-box match detail, labeler and reviewer
+        cards, choices), also for a RESOLVED dispute (card.state "resolved", card.resolution set,
+        suggestion always null). Admin-only; labeler identity is part of it.
+      parameters: [{name: dispute_ref, in: path, required: true, schema: {type: string}}]
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/DisputeDetail"}}}}
+        "404": {description: NOT_FOUND}
 
   /v1/admin/disputes/{dispute_ref}/resolve:
     post:
       summary: Admin decision on a dispute (always hits the owning shard)
       parameters: [{$ref: "#/components/parameters/WorkerId"}, {$ref: "#/components/parameters/IdemKey"}, {name: dispute_ref, in: path, required: true, schema: {type: string}}]
+      description: >
+        resolution approve | reject | accept_correction. accept_correction (only on a dispute
+        carrying a reviewer's correction, else 422): task approved, the export uses the correction,
+        the labeler gets a check_fail / recheck_fail and is not paid (reversal if paid). gold_wrong
+        true (only with approve on a gold_failed dispute, else 422): the worker's gold fail counts
+        as a pass (back to trial when it was their only fail) and the gold asset is flagged and no
+        longer handed out (decisions.md #53, #54).
       requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/ResolveRequest"}}}}
-      responses: {"200": {description: resolved}, "409": {description: "INVALID_STATE | IDEMPOTENCY_CONFLICT"}}
+      responses: {"200": {description: resolved}, "403": {description: "WORKER_NOT_ALLOWED (not an admin, or the admin is the labeler, the reviewer or a pair worker of the disputed work; decisions.md #57, #60)"}, "409": {description: "INVALID_STATE | IDEMPOTENCY_CONFLICT"}, "422": {description: INVALID_PAYLOAD}}
+
+  /v1/admin/decisions:
+    get:
+      summary: "Up to `limit` (default 20, max 50) ready-to-show decision cards for the calling admin"
+      description: >
+        One card per DECISION, not per dispute (a pair disagreement is one card over its two
+        disputes). Merged across shards, oldest first by default. Skipped: cards soft-held by
+        ANOTHER admin (Redis, see /hold), cards whose labeler or reviewer is the caller, and cards in
+        `exclude`. Also serves AUDIT cards (below) to admins other than the one who resolved them.
+        `order`: `oldest` (default) | `labeler` (one labeler's cards back to back) | `class_pair`
+        (cards with the same class confusion together). `kind` is a card type. `class_pair` is
+        "calf:cow" (sorted ids). The server reads at most 400 open disputes per shard per request, and
+        `class_pair` (filter or order) looks at the oldest 120 open cards of the merged queue
+        (decisions.md #62); `labeler` order groups within the oldest ~400 disputes per shard.
+        `queue_size` counts open cards matching project_id, labeler_id and kind (class_pair and
+        `exclude` ignored). The image URL is presigned for 15 minutes.
+        AUDIT cards (decisions.md #61): a card resolved in rapid mode with unit_hash(card_ref +
+        "audit") < 0.05 is also offered, blind, to a different admin: `audit: true`,
+        `state: "resolved"`, `resolution: null`, `suggestion: null`. Their answer goes to
+        POST .../resolve and is only recorded (`audit_recorded: true`). Audit cards come first.
+        A suggestion is never shown on a card whose hash is under the audit rate.
+      parameters:
+        - {$ref: "#/components/parameters/WorkerId"}
+        - {name: order, in: query, schema: {type: string, enum: [oldest, labeler, class_pair], default: oldest}}
+        - {name: project_id, in: query, schema: {type: string, format: uuid}}
+        - {name: labeler_id, in: query, schema: {type: string, format: uuid}}
+        - {name: kind, in: query, schema: {type: string, enum: [disagreement, review_reject, major_fix, recheck_fail, gold_fail]}}
+        - {name: class_pair, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, default: 20, minimum: 1, maximum: 50}}
+        - {name: exclude, in: query, description: "comma-separated card_refs the client already has (prefetched)", schema: {type: string}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/DecisionList"}}}}
+        "403": {description: WORKER_NOT_ALLOWED (not an admin)}
+        "422": {description: INVALID_PAYLOAD (unknown order / kind / class_pair)}
+        "503": {description: "UNAVAILABLE (every shard down; one down shard is skipped)"}
+
+  /v1/admin/decisions/{card_ref}/hold:
+    post:
+      summary: "Soft-hold a card for 60 s (best effort)"
+      description: >
+        Redis `SET {prefix}dhold:{card_ref} <admin> NX EX 60`; the caller's own hold is refreshed.
+        200 with held=false and held_by = the other admin when someone else holds it; held=false,
+        skipped=true when Redis is down. No Idempotency-Key (a hold is naturally idempotent). A hold
+        never blocks a resolve: collisions are settled by 409 on the second resolve.
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {name: card_ref, in: path, required: true, schema: {type: string, pattern: "^c[0-9a-f]{35}$"}}]
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/DecisionHoldResult"}}}}
+        "404": {description: NOT_FOUND (malformed card_ref)}
+
+  /v1/admin/decisions/{card_ref}/resolve:
+    post:
+      summary: "Resolve EVERY dispute behind the card in one shard transaction, or none"
+      description: >
+        `choice` must be one of the card type's choices (table: docs/contracts/behavior.md §6a;
+        422 otherwise; `both_wrong` and `gold_wrong` need a note, 422 without). Every dispute of the
+        card is resolved through the same code as POST /disputes/{ref}/resolve, in one transaction.
+        `reasons` (optional chips), `decision_ms`, `mode` and the suggestion fields are stored on
+        the disputes. Errors: 403 WORKER_NOT_ALLOWED when the caller is the labeler or the reviewer
+        on ANY dispute behind the card (or not an admin); 404; 409 INVALID_STATE (already resolved,
+        also by a concurrent resolve: exactly one wins); 409 IDEMPOTENCY_CONFLICT; 422. Replays of
+        the same Idempotency-Key return the first response with Idempotent-Replay: true.
+        An AUDIT card (served with `audit: true`) is answered with `audit: true` in the body: the
+        choice is recorded in admin_audits (second admin must differ from the first, once; the same
+        admin repeating the same choice is a replay) and nothing else changes;
+        `audit_recorded: true`, `results: []`. With `audit: false` (the default) a card that is
+        already resolved is ALWAYS 409 INVALID_STATE, audit-sampled or not, so a collision is never
+        mistaken for an audit answer. `audit: true` on a card with no open audit row is 409.
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {$ref: "#/components/parameters/IdemKey"}, {name: card_ref, in: path, required: true, schema: {type: string, pattern: "^c[0-9a-f]{35}$"}}]
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/DecisionResolveRequest"}}}}
+      responses:
+        "200": {description: resolved (or replay), content: {application/json: {schema: {$ref: "#/components/schemas/DecisionResolveResult"}}}}
+        "403": {description: WORKER_NOT_ALLOWED}
+        "404": {description: NOT_FOUND}
+        "409": {description: "INVALID_STATE | IDEMPOTENCY_CONFLICT"}
+        "422": {description: "INVALID_PAYLOAD (choice does not fit the card type, note missing)"}
+
+  /v1/admin/decisions/bulk:
+    post:
+      summary: "Resolve every open card matching a filter with one choice (at most 200)"
+      description: >
+        The server re-runs the filter (cards involving the caller are excluded, as in the queue;
+        holds are NOT honoured). 409 INVALID_STATE `bulk count is N, expected M` when the count
+        differs from `expected_count`, so nothing is resolved on a stale screen. `filter.kind` is
+        required, so the choice maps to one card type (422 when it does not fit; disagreement cards
+        accept only both_fine and both_wrong in bulk). A note is required. Cards are resolved bucket
+        by bucket, each in its own transaction with the derived Idempotency-Key
+        uuid5(uuid5(NAMESPACE_URL, <Idempotency-Key header>), <the card_ref>), so a
+        retried bulk with the same key and body never double-resolves: cards the first run already
+        resolved come back as `replayed`, and the count check accepts open cards plus cards that
+        run resolved. `filter.class_pair` ("calf:cow") is accepted as in GET /decisions (it looks at
+        the oldest open cards, decisions.md #62). **`dry_run: true`** (decisions.md #84) counts and
+        previews and writes nothing: no Idempotency-Key, note or expected_count is needed, nothing is
+        stored, no event is published. It returns `dry_run: true`, `count` (the exact number of cards
+        the real run would resolve, class_pair applied; at most 201), `capped` (true when more than 200
+        match, so a real run is refused) and `preview` (the first 6 cards with their presigned
+        images); `resolved`, `replayed` and `failed` are 0 and `items` is empty. A card that cannot be resolved (collision, 403) is `failed` with its
+        error_code and the others still resolve. mode is stored as `bulk`.
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {name: Idempotency-Key, in: header, required: false, description: "required unless dry_run is true", schema: {type: string, minLength: 1, maxLength: 128}}]
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/BulkRequest"}}}}
+      responses:
+        "200": {description: done (per-item results), content: {application/json: {schema: {$ref: "#/components/schemas/BulkResult"}}}}
+        "403": {description: WORKER_NOT_ALLOWED}
+        "409": {description: "INVALID_STATE (count mismatch) | IDEMPOTENCY_CONFLICT"}
+        "422": {description: "INVALID_PAYLOAD (choice does not fit kind, expected_count > 200, no note)"}
+
+  /v1/admin/stats/resolve:
+    get:
+      summary: "Team numbers for the Rapid Resolve overview (last 7 days)"
+      description: >
+        Median decision time (decision_ms of resolved cards), open queue size per card type,
+        suggestion acceptance, admin agreement rate over settled audits (+ the latest disagreements
+        for a lead), and per-reviewer upheld rates: all-time counts plus the last 100 calls; a
+        reviewer is `flagged` below 85 % over the last 100 calls (needs at least 20 calls,
+        decisions.md #63).
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/ResolveStats"}}}}
+
+  /v1/admin/progress:
+    get:
+      summary: "Progress by vendor, then project (decisions.md #81, #82)"
+      description: >
+        Work tasks (kind label or double_label) per state, non-gold assets, approval rate
+        (approved / (approved + rejected)), agreement rate (agreed pairs / compared pairs), labels per
+        UTC day for the last `days` days (zero-filled, oldest first) and the classes people disagree on
+        most (from a sample of the 200 newest disagreeing pairs per project). Read bucket by bucket
+        from the shard that owns each bucket (no cross-shard join); a shard that cannot be read is a
+        503, never a partial answer. Cached for 30 seconds per (project_id, days): `cached: true` when
+        served from it. `project_id` narrows to one project.
+      parameters:
+        - {name: project_id, in: query, schema: {type: string, format: uuid}}
+        - {name: days, in: query, schema: {type: integer, minimum: 1, maximum: 90, default: 14}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/ProgressReport"}}}}
+        "503": {description: "UNAVAILABLE (a shard could not be read)"}
+
+  /v1/admin/exports:
+    post:
+      summary: "Start an export job for one project (docs/contracts/export.md)"
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {$ref: "#/components/parameters/IdemKey"}]
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/ExportRequest"}}}}
+      responses:
+        "200": {description: "the job (queued); Idempotent-Replay: true on a retried key", content: {application/json: {schema: {$ref: "#/components/schemas/ExportJob"}}}}
+        "404": {description: NOT_FOUND (project)}
+        "409": {description: "INVALID_STATE (another job of the project is active) | IDEMPOTENCY_CONFLICT"}
+    get:
+      summary: "Newest export jobs first"
+      parameters:
+        - {name: project_id, in: query, schema: {type: string, format: uuid}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/ExportList"}}}}
+
+  /v1/admin/exports/{job_id}:
+    get:
+      summary: "One export job: status, progress and, when done, a presigned download link (15 min)"
+      parameters: [{name: job_id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/ExportJob"}}}}
+        "404": {description: NOT_FOUND}
+
+  /v1/admin/projects:
+    post:
+      summary: Create a project (status draft unless sent active). Idempotent on project_id, or on (admin, Idempotency-Key) when no project_id is sent.
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {$ref: "#/components/parameters/IdemKey"}]
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/ProjectCreate"}}}}
+      responses:
+        "200": {description: "created (or replay: Idempotent-Replay true)", content: {application/json: {schema: {$ref: "#/components/schemas/ProjectConfig"}}}}
+        "409": {description: IDEMPOTENCY_CONFLICT}
+        "422": {description: "INVALID_PAYLOAD (unknown schema, comparer not the schema's, multi_label contradicts the schema, ...)"}
+    get:
+      summary: List projects (optional ?status=draft|active|archived)
+      parameters: [{name: status, in: query, schema: {type: string}}]
+      responses: {"200": {description: ok, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/ProjectConfig"}}}}}}
+
+  /v1/admin/projects/{project_id}:
+    get:
+      summary: One project's full config
+      parameters: [{$ref: "#/components/parameters/ProjectId"}]
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/ProjectConfig"}}}}, "404": {description: NOT_FOUND}}
+    patch:
+      summary: Edit a project (only the fields sent; config_version bumped when anything changes)
+      description: >
+        schema_id, schema_version, comparer and multi_label are immutable (422 when sent with
+        another value). Classes may be added, renamed and reordered; removing a class that any
+        label, gold answer or correction of the project names is 409 CLASS_IN_USE. trial_size
+        changes only while the project is a draft; a project never goes back to draft (409
+        INVALID_STATE). class_examples may only lose keys (add them through class-examples).
+        expected_config_version (optional) guards against a concurrent edit (409 INVALID_STATE).
+        A PATCH that changes nothing is a no-op, so retries are safe (no Idempotency-Key).
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {$ref: "#/components/parameters/ProjectId"}]
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/ProjectPatch"}}}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/ProjectConfig"}}}}
+        "404": {description: NOT_FOUND}
+        "409": {description: "CLASS_IN_USE | INVALID_STATE"}
+        "422": {description: INVALID_PAYLOAD}
+        "503": {description: "UNAVAILABLE (a shard could not be checked for class use)"}
+
+  /v1/admin/projects/{project_id}/gold-uploads:
+    post:
+      summary: Presigned PUT for one gold item into the ingest drop bucket
+      description: >
+        The gold answer is validated (schema + project classes) and its `.gold.json` sidecar is
+        written BEFORE the URL is returned, so ingest always finds it. The client PUTs the file to
+        upload_url with exactly `headers` (Content-Type, x-amz-meta-sha256, x-amz-meta-project_id
+        are signed). Ingest then creates the gold asset (no label task).
+      parameters: [{$ref: "#/components/parameters/ProjectId"}]
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/GoldUploadRequest"}}}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/UploadTicket"}}}}
+        "404": {description: NOT_FOUND}
+        "422": {description: "INVALID_PAYLOAD (gold answer)"}
+
+  /v1/admin/projects/{project_id}/class-examples:
+    post:
+      summary: Presigned PUT for one class example image (positive or negative, at most 3 each)
+      description: >
+        The key is recorded in projects.class_examples at once (config_version bumped); leases
+        carry presigned GET URLs for it. Remove an example with PATCH class_examples.
+      parameters: [{$ref: "#/components/parameters/ProjectId"}]
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/ClassExampleUploadRequest"}}}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/ClassExampleTicket"}}}}
+        "404": {description: NOT_FOUND}
+        "409": {description: "INVALID_STATE (already 3 of that kind)"}
+        "422": {description: "INVALID_PAYLOAD (unknown class)"}
 
   /v1/admin/workers:
     post:
       summary: Create/enroll a worker (v0 onboarding stub; idempotent on worker_id)
       requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/CreateWorker"}}}}
       responses: {"200": {description: ok}}
+    get:
+      summary: "Workers, newest first (keyset on created_at, worker_id; index workers(status, created_at))"
+      description: >
+        Filters: `status`, `country` (US|MX|CO|OTHER), `flagged` (bool), `q` (a worker id, or a
+        case-insensitive part of the display name). Each item carries the counters, fail rate,
+        `reviewer` (upheld rate; `below_threshold` = under 85 % over the last 100 calls, at least 20
+        calls; decisions.md #63) and the active recheck `saga`. `next_cursor` is opaque, null on the
+        last page. Admin only.
+      parameters:
+        - {name: status, in: query, schema: {type: string, enum: [trial, trial_failed, standard, probation, flagged, reviewer, cut_off]}}
+        - {name: country, in: query, schema: {type: string, enum: [US, MX, CO, OTHER]}}
+        - {name: flagged, in: query, schema: {type: boolean}}
+        - {name: q, in: query, schema: {type: string, maxLength: 100}}
+        - {name: limit, in: query, schema: {type: integer, default: 50, minimum: 1, maximum: 200}}
+        - {name: cursor, in: query, schema: {type: string}}
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/WorkerPage"}}}}, "403": {description: WORKER_NOT_ALLOWED}, "422": {description: "INVALID_PAYLOAD (bad status, country, cursor)"}}
+
+  /v1/admin/workers/{worker_id}:
+    get:
+      summary: "One worker: status, flag, trial passes, checks and fail %, reviewer upheld rate, saga progress, recent labels, open disputes"
+      description: >
+        Also `allowed_actions` (what POST .../status accepts for the current status), `trial_size`
+        of the worker's trial project, `recent_labels` (latest 20 from the worker index: task_ref,
+        time, last known outcome), `recent_facts` (latest 10 ladder facts) and the latest 5 sagas.
+      parameters: [{name: worker_id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/WorkerDetail"}}}}, "404": {description: NOT_FOUND}}
+
+  /v1/admin/workers/{worker_id}/history:
+    get:
+      summary: "Timeline from score_events and sagas, newest first (keyset), including admin overrides"
+      description: >
+        `admin_override` entries carry `action`, `admin_id`, `note`, `from_status`, `to_status`; the
+        `status_change` row an override also writes is folded into it. Saga milestones are
+        `saga_started` / `saga_done` with the saga's counters in `detail`.
+      parameters: [{name: worker_id, in: path, required: true, schema: {type: string, format: uuid}}, {name: limit, in: query, schema: {type: integer, default: 50, minimum: 1, maximum: 200}}, {name: cursor, in: query, schema: {type: string}}]
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/HistoryPage"}}}}, "404": {description: NOT_FOUND}, "422": {description: INVALID_PAYLOAD}}
+
+  /v1/admin/workers/{worker_id}/status:
+    post:
+      summary: "Admin status action: probation | cut_off | reinstate | promote | demote"
+      description: >
+        Body `WorkerStatusAction`; needs `Idempotency-Key` and a note. Writes an `admin_override`
+        fact (admin id, note, action, from, to) to score_events, which the invariant checker's I8
+        replay applies, plus the usual status_change; bumps status_version, drops the status cache,
+        publishes WorkerStatusChanged (decisions.md #68-#71). Transitions (anything else is 409
+        INVALID_STATE):
+        probation: standard | flagged | reviewer -> probation, starts a probation_recheck saga.
+        cut_off: any status but cut_off -> cut_off, starts a cutoff_recheck saga.
+        reinstate: trial_failed -> trial (trial_passes 0; the new trial needs trial_size UNSEEN gold
+        assets for the worker, else 409 NOT_ENOUGH_GOLD); cut_off -> standard and flagged (work already
+        rejected stays rejected, exclusions and reversals stay, running sagas are not cancelled; the
+        response message says so); flagged -> standard (flag cleared only with clear_flag).
+        promote: standard | flagged -> reviewer, bypassing the promotion thresholds.
+        demote: reviewer -> standard and flagged (so they are not promoted again automatically).
+        Refused: 409 INVALID_STATE when `expected_status_version` is not the current one, or when a
+        saga of the kind the action would start is already active; 403 WORKER_NOT_ALLOWED when the
+        admin acts on their own worker id; 404 unknown worker. The same Idempotency-Key + same body
+        replays the first result (Idempotent-Replay: true), even after the status moved on; the same
+        key with another body is 409 IDEMPOTENCY_CONFLICT. Concurrent actions on one worker
+        serialise on the worker row: one wins, the other sees 409 on its expected version.
+      parameters: [{$ref: "#/components/parameters/WorkerId"}, {$ref: "#/components/parameters/IdemKey"}, {name: worker_id, in: path, required: true, schema: {type: string, format: uuid}}]
+      requestBody: {content: {application/json: {schema: {$ref: "#/components/schemas/WorkerStatusAction"}}}}
+      responses:
+        "200": {description: done (or replay), content: {application/json: {schema: {$ref: "#/components/schemas/WorkerActionResult"}}}}
+        "403": {description: WORKER_NOT_ALLOWED (not an admin, or own worker id)}
+        "404": {description: NOT_FOUND}
+        "409": {description: "INVALID_STATE | NOT_ENOUGH_GOLD | IDEMPOTENCY_CONFLICT"}
+        "422": {description: "INVALID_PAYLOAD (action, empty note, clear_flag on an action that cannot clear it)"}
 
   /v1/admin/routing:
     get:
@@ -89,14 +535,53 @@ components:
     WorkerId: {name: X-Worker-Id, in: header, required: true, schema: {type: string, format: uuid}}
     IdemKey: {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 128}}
     TaskRef: {name: task_ref, in: path, required: true, schema: {type: string, pattern: "^t[0-9a-f]{35}$"}}
+    ProjectId: {name: project_id, in: path, required: true, schema: {type: string, format: uuid}}
   schemas:
     ClaimRequest: {description: "interfaces.ClaimRequest"}
-    Lease: {description: "interfaces.Lease"}
+    Lease: {description: "interfaces.Lease (with `project`: ProjectBrief)"}
+    ProjectBrief: {description: "interfaces.ProjectBrief (classes: interfaces.ProjectClass, class_examples: interfaces.ClassExamples)"}
+    ProjectConfig: {description: "interfaces.ProjectConfig (identity.projects)"}
+    ProjectCreate: {description: "interfaces.ProjectCreate"}
+    ProjectPatch: {description: "interfaces.ProjectPatch"}
+    GoldUploadRequest: {description: "interfaces.GoldUploadRequest"}
+    ClassExampleUploadRequest: {description: "interfaces.ClassExampleUploadRequest"}
+    UploadTicket: {description: "interfaces.UploadTicket (presigned PUT + headers to send)"}
+    ClassExampleTicket: {description: "interfaces.ClassExampleTicket"}
+    PreviewFixRequest: {description: "interfaces.PreviewFixRequest"}
+    PreviewFixResult: {description: "interfaces.PreviewFixResult"}
     SubmitRequest: {description: "interfaces.SubmitRequest"}
     SubmitResult: {description: "interfaces.SubmitResult"}
-    ReviewRequest: {description: "interfaces.ReviewRequest"}
+    ReviewRequest: {description: "interfaces.ReviewRequest (decision: interfaces.ReviewDecision approve|reject|fix; corrected_payload)"}
     ReviewResult: {description: "interfaces.ReviewResult"}
-    ResolveRequest: {description: "interfaces.ResolveRequest"}
-    DisputeView: {description: "interfaces.DisputeView"}
+    ResolveRequest: {description: "interfaces.ResolveRequest (resolution: interfaces.Resolution approve|reject|accept_correction; gold_wrong)"}
+    DisputeView: {description: "interfaces.DisputeView (+ project_id, card_ref, and on resolved rows resolution, resolved_by, resolved_at, resolution_note, choice, mode)"}
+    DisputePage: {description: "interfaces.DisputePage {items: DisputeView[], next_cursor}"}
+    DisputeDetail: {description: "interfaces.DisputeDetail {dispute: DisputeView, card: DecisionCard}"}
+    DecisionCard: {description: "interfaces.DecisionCard; one example per card type in docs/contracts/decisions-examples.json. card_type disagreement|review_reject|major_fix|recheck_fail|gold_fail. labels[]: slot A/B (disagreement, A = the pair's first task), original (+correction on major_fix), answer + gold (gold_fail). comparison.detail = interfaces.MatchDetail (matched pairs with score and ok, class_mismatches, unmatched_a/b as indexes into the label's own item list in payload order; tags diff for classify@2; for gold_fail side A is the gold answer). choices[] = {id, key, label, requires_note}. asset.image_url presigned 15 min."}
+    DecisionList: {description: "interfaces.DecisionList {cards: DecisionCard[], queue_size}"}
+    DecisionResolveRequest: {description: "interfaces.DecisionResolveRequest {choice, reasons[<=9], note, decision_ms, mode rapid|detail|bulk, suggestion_shown, suggestion_accepted, audit}"}
+    DecisionResolveResult: {description: "interfaces.DecisionResolveResult {card_ref, choice, results: ResolveResult[], audit_recorded}"}
+    DecisionHoldResult: {description: "interfaces.DecisionHoldResult"}
+    BulkRequest: {description: "interfaces.BulkRequest {filter: {kind, project_id, labeler_id, class_pair}, choice, note, expected_count 1..200, dry_run}; note and expected_count are required unless dry_run"}
+    BulkResult: {description: "interfaces.BulkResult {count, resolved, replayed, failed, items: [{card_ref, status resolved|replayed|failed, error_code, message, results}], dry_run, capped, preview: DecisionCard[] (dry run only)}"}
+    ProgressReport: {description: "interfaces.ProgressReport {generated_at, window_days, cached, buckets_read, vendors: VendorProgress[]}; VendorProgress {vendor|null, assets, tasks, tasks_total, approval_rate, agreement_rate, pairs_compared, labels_per_day, projects: ProjectProgress[]}; example docs/contracts/progress-export-examples.json"}
+    ExportRequest: {description: "interfaces.ExportRequest {project_id}"}
+    ExportJob: {description: "interfaces.ExportJob {job_id, project_id, status queued|running|done|failed, export_version, created_at, started_at, finished_at, buckets_total, buckets_done, rows, bytes, error, file_name, download_url, download_expires_at}"}
+    ExportList: {description: "interfaces.ExportList {jobs: ExportJob[]}"}
+    ResolveStats: {description: "interfaces.ResolveStats"}
     WorkerStatus: {description: "interfaces.WorkerStatusView"}
+    ReleaseRequest: {description: "interfaces.ReleaseRequest {lease_token, skip, reason}"}
+    WorkerMe: {description: "interfaces.WorkerMe (WorkerStatusView + timezone, trial_size, today, labels_today, approved_today, corrected_today, feedback_unseen, corrections_unseen)"}
+    TimezoneRequest: {description: "interfaces.TimezoneRequest {tz}"}
+    TimezoneResult: {description: "interfaces.TimezoneResult {timezone}"}
+    FeedbackPage: {description: "interfaces.FeedbackPage {items: FeedbackItem[], next_cursor, unseen, corrections_unseen}"}
+    FeedbackSeenRequest: {description: "interfaces.FeedbackSeenRequest {up_to}"}
+    FeedbackSeenResult: {description: "interfaces.FeedbackSeenResult {seen_at, unseen}"}
+    FeedbackDetail: {description: "interfaces.FeedbackDetail {feedback, asset, project, schema_id, schema_version, original, corrected, reason {chips, note}, admin_note}"}
+    ReviewerCalls: {description: "interfaces.ReviewerCalls {summary: ReviewerSummary, items: ReviewerCallItem[], next_cursor}"}
+    WorkerPage: {description: "interfaces.WorkerPage {items: WorkerListItem[], next_cursor}"}
+    WorkerDetail: {description: "interfaces.WorkerDetail (WorkerListItem + timezone, trial_size, labels_total, labels_7d, open_disputes, sagas, recent_labels, recent_facts, allowed_actions)"}
+    HistoryPage: {description: "interfaces.HistoryPage {items: HistoryEntry[], next_cursor}"}
+    WorkerStatusAction: {description: "interfaces.WorkerStatusAction {action, expected_status_version, note, clear_flag, project_id}"}
+    WorkerActionResult: {description: "interfaces.WorkerActionResult {action, from_status, to_status, saga, message, worker}"}
     CreateWorker: {description: "interfaces.CreateWorker"}

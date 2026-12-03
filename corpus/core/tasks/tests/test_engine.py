@@ -11,7 +11,7 @@ from corpus.common.errors import (IdempotencyConflict, InvalidPayload, InvalidSt
                                   LeaseMismatch, TooManyLeases, WorkerNotAllowed)
 from corpus.common.ids import parse_task_ref
 from corpus.contracts.interfaces import ClaimRequest, Role, SubmitRequest, WorkerStatus
-from corpus.core.tasks.tests.helpers import Env, fetch_all, make_env, new_project, seed
+from corpus.core.tasks.tests.helpers import Env, age_lease, fetch_all, make_env, new_project, seed
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -80,6 +80,7 @@ async def test_lease_expiry_sweep_reclaim(env):
     a, bw = uuid.uuid4(), uuid.uuid4()
     la = await env.engine.claim(a, ClaimRequest(project_id=p.project_id))
     await asyncio.sleep(1.3)
+    await age_lease(env, b, tid, 31 * 60)     # older than the 30 min late-submit window (#72)
     with pytest.raises(LeaseExpired):
         await env.engine.submit(a, la.task_ref, "ka", sreq(la))
     sid = await env.router.shard_for_bucket(b)
